@@ -1,0 +1,47 @@
+---
+name: dream-rsi
+description: Use when the user mentions Dream-RSI, recursive self-improvement of exploration, replay simulators / "dreaming" over discovery history, exploration policies for a coding-agent search (algorithm engineering, kernel optimization, math optimization, config search), or wants a self-improving discovery loop in Claude Code. Explains the method (arXiv:2609.14858), the plugin's run directory, the operator protocol, the policy API, and how to define a task; and routes to /dream-rsi:init, /dream-rsi:run and the dreamrsi CLI. Not for one-shot coding, debugging, or searches without an automatic evaluator.
+---
+
+# Dream-RSI in Claude Code
+
+**Paper.** Zheng et al., *Dream-RSI: Recursive Self-Improvement through Evolving Worlds*
+(Google · DeepMind · UMD · UVA, Sep 2026, arXiv:2609.14858, https://www.dream-rsi.com). Full method
+map: [references/method.md](references/method.md). Policy API: [references/policy-api.md](references/policy-api.md).
+Operator protocol: [references/operator-protocol.md](references/operator-protocol.md).
+
+## When it applies
+All three must hold: (1) search over programs/configs scored by an **automatic evaluator**;
+(2) each evaluation is **expensive** enough that exploration strategy matters; (3) discovery is run
+**more than once**, so history accumulates. Otherwise answer the task directly.
+
+## The loop (one outer iteration t)
+1. **Online explore** — policy `π_t` (executable Python) picks batches of ≤ W cells of a
+   branch×attempt grid; each cell = one discovery-agent attempt (`dream-rsi:discovery-agent` subagent,
+   Appendix B.1 prompt) + one evaluator run → node with score `s_v`. Ends on empty batch or K1 rounds.
+2. **Freeze** the tree as world `T_t`; history `H_t` = all worlds.
+3. **Dream** — v0 = incumbent replayed over `H_t` (zero agent calls) and scored with Equation 1
+   `V = max s_v − β1·N + β2·N/max(1,k)` (mean over worlds) plus a beta sweep; the
+   `dream-rsi:policy-developer` subagent (Appendix B.2 prompt + feedback) writes v1; evaluate; … up to M.
+4. **Select** argmax (incumbent included ⇒ never worse on replay; ties keep incumbent) → `π_{t+1}`.
+
+## Where things live
+`.dream-rsi/` in the project: `task.json` (W, K1, K2, M, β1, β2, grid caps, models, engine),
+`problem.md`, `evaluate.*`, `baseline/`, `policies/policy.py` (incumbent),
+`runs/iter_NNNN/{tree.json, attempts/bBBaAA/, live_cycle_manifest.json}` (one world each),
+`dreams/iter_NNNN/{v0..vM, selection.json}`, `state.json`, `loop.local.json` (armed marker).
+
+## How to drive it
+- New task: `/dream-rsi:init` (or `--from-example toy-task`), fill `problem.md`, evaluator, baseline.
+- Run: `/dream-rsi:run --iterations N`. The CLI `dreamrsi step` returns exactly one LLM action
+  (`spawn_discovery` cells → spawn ALL as background subagents in one message; `spawn_developer`;
+  `done`). The plugin's Stop hook keeps the loop going until `done` or `/dream-rsi:cancel`.
+- Offline/CI: `dreamrsi run --engine mock|headless --iterations N`; `dreamrsi selftest`.
+- Inspect: `dreamrsi status --brief`, `dreamrsi report`, `dreamrsi replay --policy F --world runs/iter_0001`.
+
+## Guardrails (from the paper and the spec)
+- Policies are **prefix-only, deterministic code** with one `beta` knob and a `plan_grid`; they run in a
+  sandbox behind an AST gate. Illegal/crashing versions are disqualified, never the run.
+- Do not inject "semantic guidance" about where to search into the discovery prompt by default
+  (paper §5.1: it underperforms history-as-simulator). `directions` in task.json is opt-in.
+- Cost is counted in discovery-agent calls; replay is free. Report both.

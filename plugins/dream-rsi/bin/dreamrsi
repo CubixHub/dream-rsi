@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# dreamrsi — Dream-RSI runtime CLI (stdlib Python 3.10+)
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="${HERE}/../scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m dream_rsi "$@"

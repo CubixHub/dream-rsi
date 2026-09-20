@@ -1,0 +1,76 @@
+"""Status and report rendering."""
+from __future__ import annotations
+
+import os
+
+from .config import Task
+from .rollout import list_frozen_worlds, manifest_path, rstate_path, pending_path, tree_path
+from .state import State
+from .tree import DiscoveryTree, read_json
+
+
+def _f(x, nd=4):
+    return "—" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
+
+
+def brief(task: Task, st: State) -> str:
+    t = st["iteration"]
+    parts = [f"Dream-RSI run '{task['name']}' at {task.root}: iteration {t}/{st['target_iterations']} "
+             f"(completed {st['completed_iterations']}), phase={st['phase']} substep={st.get('substep') or '-'}."]
+    it_dir = task.iteration_dir(t)
+    rs = read_json(rstate_path(it_dir))
+    if rs:
+        tree = DiscoveryTree.load(tree_path(it_dir)) if os.path.isfile(tree_path(it_dir)) else None
+        parts.append(f"Rollout: {rs['rounds']}/{task.k1} rounds, {len(tree) if tree else 0} nodes, "
+                     f"best={_f(tree.best() if tree else None)}, status={rs['status']}.")
+        p = read_json(pending_path(it_dir))
+        if p:
+            parts.append(f"Pending batch round {p['round']}: {p['cells']}.")
+    ds = read_json(os.path.join(task.dream_dir(t), "dream_state.json"))
+    if ds:
+        vs = ", ".join(f"v{v['m']}={_f(v['V'])}" + ("(DQ)" if v.get("disqualified") else "") for v in ds["versions"])
+        parts.append(f"Dream: versions {vs}; awaiting={ds.get('awaiting')}; status={ds['status']}.")
+    if st.get("last_error"):
+        parts.append(f"Last error: {st['last_error']}")
+    parts.append("Next: run `dreamrsi step` and perform the action it returns.")
+    return " ".join(parts)
+
+
+def report_markdown(task: Task, st: State) -> str:
+    lines = [f"# Dream-RSI report — {task['name']}", "",
+             f"Iterations completed: {st['completed_iterations']} / target {st['target_iterations']} · phase: {st['phase']}", ""]
+    cost = st.get("cost", {})
+    lines += ["## Cost split", "",
+              f"- online discovery-agent calls: **{cost.get('agent_calls', 0)}**",
+              f"- policy-development agent calls: **{cost.get('developer_calls', 0)}**",
+              f"- replay cells (policy × world × beta): {cost.get('replay_cells', 0)}, revealing {cost.get('replay_reveals', 0)} recorded nodes (zero agent calls)",
+              ""]
+    lines += ["## Iterations", "", "| iter | policy | grid planned → effective | probes | rounds | best | baseline | agent calls | stop |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for wd in list_frozen_worlds(task):
+        m = read_json(manifest_path(wd)) or {}
+        pg, eg = m.get("planned_grid", {}), m.get("effective_grid", {})
+        lines.append(f"| {m.get('iteration')} | {m.get('policy_version')} | {pg.get('branch_count')}×{pg.get('refine_count')} → "
+                     f"{eg.get('branch_count')}×{eg.get('refine_count')} | {m.get('probes')} | {m.get('rounds')} | "
+                     f"{_f(m.get('best_score'))} | {_f(m.get('baseline_score'))} | {m.get('agent_calls')} | {m.get('stop_reason')} |")
+    lines.append("")
+    lines += ["## Selection per dreaming round", ""]
+    if os.path.isdir(task.dreams_dir()):
+        for name in sorted(os.listdir(task.dreams_dir())):
+            sel = read_json(os.path.join(task.dreams_dir(), name, "selection.json"))
+            if not sel:
+                continue
+            vs = ", ".join(f"v{v['m']}={_f(v['V'])}" + ("(DQ)" if v.get("disqualified") else "") for v in sel["versions"])
+            lines.append(f"- {name}: **{sel['winner']}** ({sel['metric']}={_f(sel['value'])}) — {sel['note']}; versions: {vs}")
+    lines.append("")
+    best_overall = None
+    for wd in list_frozen_worlds(task):
+        b = read_json(os.path.join(wd, "best", "best.json"))
+        if b and (best_overall is None or (b["score"] is not None and b["score"] > best_overall[1]["score"])):
+            best_overall = (wd, b)
+    if best_overall:
+        lines += ["## Best artifact", "", f"- {best_overall[0]}/best/ — cell {best_overall[1]['cell']}, "
+                  f"score {_f(best_overall[1]['score'])} (raw {_f(best_overall[1]['raw_score'])})", ""]
+    lines += ["## Current policy", "", f"- {task.policy_file()}",
+              f"- {read_json(os.path.join(task.policies_dir(), 'current.json')) or {'label': 'baseline'}}", ""]
+    return "\n".join(lines)
