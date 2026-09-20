@@ -32,7 +32,7 @@ Look at the shape of what's been tried. If most attempts cluster around small va
 
 ## 4. Propose and implement
 
-The new idea must be a genuinely new mechanism, a new combination of previously-successful pieces, or a targeted fix to a specific bug found in step 2 - never a repeat or rename of something already tried. Implement it in `$node_dir/$eval_program`. Don't claim it compiles, is correct, or beats SOTA until it's actually evaluated. You may smoke-test your program locally (e.g. run it, or run the evaluator command shown in `$problem_file` against `$node_dir`), but the harness's own evaluation after you finish is authoritative.
+The new idea must be a genuinely new mechanism, a new combination of previously-successful pieces, or a targeted fix to a specific bug found in step 2 - never a repeat or rename of something already tried. Implement it in `$node_dir/$eval_program`. Don't claim it compiles, is correct, or beats SOTA until it's actually evaluated. You may smoke-test your program locally (e.g. run it), but the harness's own evaluation after you finish is authoritative.
 
 ## Files
 

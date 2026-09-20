@@ -87,7 +87,10 @@ class HeadlessEngine:
     def _claude(self, prompt: str, cwd: str, model: str, add_dirs: list[str]) -> dict:
         cmd = ["claude", "-p", prompt, "--output-format", "json", "--model", model,
                "--permission-mode", "acceptEdits", "--max-turns", str(self.max_turns),
-               "--allowedTools", "Read,Write,Edit,Bash,Glob,Grep", "--plugin-dir", PLUGIN_ROOT]
+               "--allowedTools", "Read,Write,Edit,Bash,Glob,Grep", "--plugin-dir", PLUGIN_ROOT,
+               "--no-chrome", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        # --strict-mcp-config drops the user's MCP servers from the worker's context (they are not needed
+        # for an attempt and would otherwise dominate the prompt cost).
         for d in add_dirs:
             cmd += ["--add-dir", d]
         try:
@@ -101,7 +104,8 @@ class HeadlessEngine:
 
     def discovery(self, action: dict) -> None:
         def one(c):
-            prompt = open(c["prompt_file"], "r", encoding="utf-8").read()
+            with open(c["prompt_file"], "r", encoding="utf-8") as f:
+                prompt = f.read()
             r = self._claude(prompt, c["node_dir"], self.model, [self.task.root])
             with open(os.path.join(c["node_dir"], "agent_result.json"), "w") as f:
                 json.dump(r, f, indent=2, default=str)
@@ -110,7 +114,8 @@ class HeadlessEngine:
             list(ex.map(one, action["cells"]))
 
     def developer(self, action: dict) -> None:
-        prompt = open(action["prompt_file"], "r", encoding="utf-8").read()
+        with open(action["prompt_file"], "r", encoding="utf-8") as f:
+            prompt = f.read()
 
         def one(out):
             r = self._claude(prompt + f"\n\nWrite the module to exactly this path: {out}", os.path.dirname(out),

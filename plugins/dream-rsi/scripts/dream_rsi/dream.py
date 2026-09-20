@@ -220,7 +220,8 @@ def start_dream(task: Task, t: int, bump=None, log=None) -> dict:
     if ds:
         return ds
     os.makedirs(ddir, exist_ok=True)
-    src = open(task.policy_file(), "r", encoding="utf-8").read()
+    with open(task.policy_file(), "r", encoding="utf-8") as f:
+        src = f.read()
     res = evaluate_version(task, t, 0, src, "incumbent", bump)
     ds = {"iteration": t, "versions": [{"m": 0, "label": "incumbent", "V": res["V"], "disqualified": res["disqualified"],
                                        "pareto": (res.get("pareto") or {}).get("reward")}],
@@ -256,7 +257,8 @@ def accept_revision(task: Task, t: int, m: int, bump=None, log=None) -> dict:
         raise FileNotFoundError(f"no candidate written for v{m}")
     best = None
     for i, p in enumerate(files):
-        src = open(p, "r", encoding="utf-8").read()
+        with open(p, "r", encoding="utf-8") as f:
+            src = f.read()
         label = f"developer m={m}" + (f" candidate {i + 1}" if len(files) > 1 else "")
         if len(files) > 1:
             cdir = os.path.join(version_dir(task, t, m), f"candidate_{i + 1}")
@@ -321,7 +323,8 @@ def select(task: Task, t: int, log=None) -> dict:
                 f"selected v{winner_m} in place of the incumbent v0" +
                 (f": beats V^0={inc:.4f} by {best_val - inc:+.4f}" if inc is not None else ""))
     src_path = os.path.join(version_dir(task, t, winner_m), "policy.py")
-    src = open(src_path, "r", encoding="utf-8").read()
+    with open(src_path, "r", encoding="utf-8") as f:
+        src = f.read()
     hist_dir = os.path.join(task.policies_dir(), "history")
     os.makedirs(hist_dir, exist_ok=True)
     for v in ds["versions"]:

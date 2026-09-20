@@ -12,5 +12,9 @@ in which direction, and propose a genuinely new point rather than a repeat.
 Validity: the program must exit 0 within 10 s and print exactly five finite floats; anything else
 scores 0 with `fail_class` set (`runtime`, `invalid`, `timeout`).
 
+**Rules.** The evaluator is a black box: do not read, copy, or reverse `evaluate.py` (or any harness
+file) to obtain the target — the only legitimate signal is the measured score of past attempts.
+Hard-coding a guessed target without evidence from history is also a repeat, not a mechanism.
+
 Local smoke test (optional): `python3 solution.py` should print your vector. The harness runs the
 authoritative evaluation after you finish.

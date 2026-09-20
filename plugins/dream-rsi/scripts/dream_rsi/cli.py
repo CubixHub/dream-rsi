@@ -340,7 +340,8 @@ def cmd_cancel(args):
 
 def cmd_replay(args):
     task = _task(args)
-    src = open(args.policy, "r", encoding="utf-8").read()
+    with open(args.policy, "r", encoding="utf-8") as f:
+        src = f.read()
     world = args.world if os.path.isabs(args.world) else os.path.join(task.runs_dir(), os.path.basename(args.world))
     tree = DiscoveryTree.load(R.tree_path(world))
     cfg = dict(task["policy_config"])
@@ -395,7 +396,10 @@ def cmd_selftest(args):
     worlds = R.list_frozen_worlds(task)
     sel = read_json(os.path.join(task.dream_dir(2), "selection.json"))
     ok = len(worlds) == 2 and sel is not None and len(sel["versions"]) >= 2
-    print(json.dumps({"selftest": "PASS" if ok else "FAIL", "worlds": len(worlds), "selection": sel and sel["note"], "dir": tmp}))
+    print(json.dumps({"selftest": "PASS" if ok else "FAIL", "worlds": len(worlds), "selection": sel and sel["note"],
+                      "dir": tmp if (args.keep or not ok) else "(removed; use --keep to inspect)"}))
+    if ok and not args.keep:
+        shutil.rmtree(tmp, ignore_errors=True)
     if not ok:
         raise CliError("selftest failed", 2)
 
@@ -438,7 +442,7 @@ def build_parser():
     rn.add_argument("--model"); rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
     rn.add_argument("--quiet", action="store_true"); rn.set_defaults(fn=cmd_run)
 
-    se = sp.add_parser("selftest"); se.add_argument("--verbose", action="store_true"); se.set_defaults(fn=cmd_selftest)
+    se = sp.add_parser("selftest"); se.add_argument("--verbose", action="store_true"); se.add_argument("--keep", action="store_true"); se.set_defaults(fn=cmd_selftest)
     return p
 
 

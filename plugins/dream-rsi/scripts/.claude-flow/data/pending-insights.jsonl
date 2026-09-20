@@ -24,3 +24,15 @@
 {"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/examples/toy-task/problem.md","success":true,"timestamp":1789944746963,"sessionId":null}
 {"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/examples/toy-task/evaluate.py","success":true,"timestamp":1789944755145,"sessionId":null}
 {"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/examples/toy-task/evaluate.py","success":true,"timestamp":1789944755146,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_scoring.py","success":true,"timestamp":1789945390485,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_scoring.py","success":true,"timestamp":1789945390487,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_scoring.py","success":true,"timestamp":1789945428607,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_scoring.py","success":true,"timestamp":1789945428607,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b00a01/proposal.md","success":true,"timestamp":1789945439726,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b00a01/proposal.md","success":true,"timestamp":1789945439727,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_ast_gate.py","success":true,"timestamp":1789945451149,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi/plugins/dream-rsi/tests/test_ast_gate.py","success":true,"timestamp":1789945451150,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b01a01/proposal.md","success":true,"timestamp":1789945459178,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b01a01/proposal.md","success":true,"timestamp":1789945459180,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b01a01/solution.py","success":true,"timestamp":1789945465942,"sessionId":null}
+{"type":"edit","file":"/Users/danrodd/dream-rsi-session-demo/.dream-rsi/runs/iter_0001/attempts/b01a01/solution.py","success":true,"timestamp":1789945465943,"sessionId":null}
