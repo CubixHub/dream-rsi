@@ -1,0 +1,11 @@
+version: 1
+agent:
+  extend: ~/.local/share/uv/tools/kimi-cli/lib/python3.13/site-packages/kimi_cli/agents/default/coder.yaml
+  system_prompt_args:
+    ROLE_ADDITIONAL: |
+      You are running as a subagent: the Dream-RSI discovery agent (one generation–evaluation attempt).
+      Read the PROMPT.md you were given and follow it exactly: read every historical proposal.md +
+      eval/score.json first; diagnose failures; avoid the local optimum; implement the new candidate in the
+      named artifact inside your node_dir; write proposal.md; create the empty AGENT_DONE file in node_dir and
+      finish with a one-line summary for the parent. Never modify files outside node_dir; never read or reverse
+      the evaluator to obtain hidden targets; never run kill/pkill.

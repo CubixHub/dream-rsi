@@ -48,3 +48,13 @@ Legend: [ ] todo · [~] in progress · [x] done · owner in parentheses.
 - Fresh headless session: all 9 `/dream-rsi:*` commands, the skill, both agent types, the workflow and `dreamrsi` on PATH registered.
 - Headless engine run (`claude -p` sonnet workers, W=2, K1=2, M=2, 1 iteration): completed in 19 min; 4 discovery calls (~$0.65 each) + 1 developer call (~$1.8); best 0.68 vs baseline 0.32; v1 tied v0 → incumbent retained (tie rule). Workers ran before the MCP-context trim; later runs are cheaper.
 - Toy-task fix: discovery agents read the hidden target from `evaluate.py`; target is now seed-derived and the problem statement forbids evaluator inspection.
+
+## Phase 5 — Multi-harness (2026-09-20, v1.1.0)
+- [x] `workers.py` worker builders (claude/codex/kimi/kimi-cli/dsh/custom) + `engines.HeadlessEngine` refactor
+- [x] `mcp_server.py` + `bin/dreamrsi-mcp` (9 tools) — verified through Codex, Kimi Code and DSH MCP clients
+- [x] `honcho.py` optional milestone logging (v3 REST) — verified: messages from kimi/dsh runs in session `dream-rsi-toy-task`
+- [x] `integrations/` (Codex prompts, Kimi agents + Stop hook, kimi-cli agent.yaml, DSH preset + MCP row) + `bin/dreamrsi-install-harness` — installed on this machine
+- [x] Real worker loops: dsh complete (1 iteration); kimi and codex ran discovery + developer stages (see run logs in `~/dream-rsi-worker-*`)
+- [ ] kimi-cli live validation blocked: API key expired (`kimi-cli login` needed); config installed
+- [x] Codex gotcha: MCP calls need `default_tools_approval_mode = "auto"` AND a full-access sandbox (Codex auto-rejects under `approval_policy=never` otherwise)
+- [ ] tests for workers/mcp/installer/honcho (agent: dream-tester-2)

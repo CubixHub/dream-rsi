@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# dreamrsi-mcp — stdio MCP server exposing the Dream-RSI loop (tools: dreamrsi_step, dreamrsi_status, ...)
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="${HERE}/../scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m dream_rsi mcp

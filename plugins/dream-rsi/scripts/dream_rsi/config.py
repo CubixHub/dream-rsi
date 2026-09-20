@@ -33,7 +33,9 @@ DEFAULTS = {
     "policy_config": {},
     "policy_limits": {"wall_sec": 30, "cpu_sec": 20, "mem_mb": 512},
     "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet",
-              "max_turns": 40},
+              "max_turns": 40, "worker": "claude", "worker_model": None, "developer_worker_model": None,
+              "worker_timeout_sec": 3600, "worker_args": [], "command": None},
+    "memory": {"honcho": {"enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None}},
     "directions": [],
     "history_dirs": [],
 }
@@ -103,6 +105,8 @@ class Task:
             raise ConfigError(f"problem_file missing: {self.path(d['problem_file'])}")
         if d["agent"]["engine"] not in ("subagents", "teammates", "headless", "mock", "workflow"):
             raise ConfigError("agent.engine must be subagents|teammates|headless|mock|workflow")
+        if d["agent"].get("worker") not in (None, "claude", "codex", "kimi", "kimi-cli", "dsh", "custom"):
+            raise ConfigError("agent.worker must be claude|codex|kimi|kimi-cli|dsh|custom")
 
     # ---- accessors -------------------------------------------------------------
     def __getitem__(self, k):

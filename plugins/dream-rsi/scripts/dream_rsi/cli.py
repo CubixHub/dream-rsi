@@ -34,8 +34,13 @@ def _task(args) -> Task:
 
 
 def _logger(task: Task):
+    from .honcho import HonchoLogger, MILESTONES
+    hl = HonchoLogger(task["name"], task.data.get("memory", {}).get("honcho"), task.project_dir)
+
     def log(event, **f):
         log_event(task.log_file(), event, **f)
+        if event in MILESTONES:
+            hl.event(event, **f)
     return log
 
 
@@ -47,6 +52,7 @@ def compute_step(task: Task, st: State, dry: bool, force: bool) -> dict:
         st.set(phase="explore", substep="round")
     if st["phase"] == "done":
         return {"action": "done", "message": "run complete", "report": report_markdown(task, st)}
+    done_logged = st.get("done_logged", False)
 
     for _ in range(64):     # bounded: each loop advances or returns
         t = int(st["iteration"])
@@ -147,6 +153,9 @@ def compute_step(task: Task, st: State, dry: bool, force: bool) -> dict:
             continue
 
         if st["phase"] == "done":
+            if not done_logged:
+                log("run_done", completed_iterations=st["completed_iterations"], cost=st.get("cost"))
+                st.set(done_logged=True)
             return {"action": "done", "message": "run complete", "report": report_markdown(task, st)}
     raise CliError("step did not converge (internal)", 2)
 
@@ -260,6 +269,8 @@ def cmd_init(args):
         data["agent"]["engine"] = args.engine
     if args.model:
         data["agent"]["model"] = args.model
+    if getattr(args, "worker", None):
+        data["agent"]["worker"] = args.worker
     atomic_write_json(os.path.join(root, "task.json"), data)
     pol = os.path.join(root, "policies", "policy.py")
     if not os.path.isfile(pol) or args.force:
@@ -358,7 +369,7 @@ def cmd_run(args):
     """Full loop without a Claude session: mock or headless engine."""
     task = _task(args)
     from .engines import get_engine
-    engine = get_engine(args.engine or task["agent"]["engine"], task, model=args.model)
+    engine = get_engine(args.engine or task["agent"]["engine"], task, model=args.model, worker=getattr(args, "worker", None))
     st = State(task.state_file())
     st.set(target_iterations=int(args.iterations))
     if st["phase"] == "done":
@@ -388,9 +399,9 @@ def cmd_selftest(args):
     tmp = tempfile.mkdtemp(prefix="dreamrsi-selftest-")
     root = os.path.join(tmp, RUN_DIRNAME)
     ns = argparse.Namespace(root=root, force=False, from_example="toy-task", name=None, eval_program=None, evaluate=None,
-                            workers=3, rounds=3, replay_rounds=None, revisions=2, score_direction=None, engine="mock", model=None)
+                            workers=3, rounds=3, replay_rounds=None, revisions=2, score_direction=None, engine="mock", model=None, worker=None)
     cmd_init(ns)
-    ns2 = argparse.Namespace(root=root, engine="mock", model=None, iterations=2, max_steps=200, quiet=not args.verbose)
+    ns2 = argparse.Namespace(root=root, engine="mock", model=None, worker=None, iterations=2, max_steps=200, quiet=not args.verbose)
     cmd_run(ns2)
     task = Task.load(root)
     worlds = R.list_frozen_worlds(task)
@@ -415,6 +426,7 @@ def build_parser():
     a.add_argument("--workers", type=int); a.add_argument("--rounds", type=int); a.add_argument("--replay-rounds", dest="replay_rounds", type=int)
     a.add_argument("--revisions", type=int); a.add_argument("--score-direction", dest="score_direction", choices=["max", "min"])
     a.add_argument("--engine", choices=["subagents", "teammates", "headless", "mock", "workflow"]); a.add_argument("--model")
+    a.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "custom"])
     a.add_argument("--from-example", dest="from_example"); a.add_argument("--force", action="store_true")
     a.set_defaults(fn=cmd_init)
 
@@ -439,8 +451,12 @@ def build_parser():
 
     rn = sp.add_parser("run", help="run the loop with the mock or headless engine (no Claude session needed)")
     rn.add_argument("--iterations", type=int, default=1); rn.add_argument("--engine", choices=["mock", "headless"])
-    rn.add_argument("--model"); rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
+    rn.add_argument("--model"); rn.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "custom"])
+    rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
     rn.add_argument("--quiet", action="store_true"); rn.set_defaults(fn=cmd_run)
+
+    mp = sp.add_parser("mcp", help="run the stdio MCP server exposing the loop as tools")
+    mp.set_defaults(fn=lambda a: __import__("dream_rsi.mcp_server", fromlist=["serve"]).serve())
 
     se = sp.add_parser("selftest"); se.add_argument("--verbose", action="store_true"); se.add_argument("--keep", action="store_true"); se.set_defaults(fn=cmd_selftest)
     return p

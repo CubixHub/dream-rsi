@@ -39,6 +39,13 @@ All three must hold: (1) search over programs/configs scored by an **automatic e
 - Offline/CI: `dreamrsi run --engine mock|headless --iterations N`; `dreamrsi selftest`.
 - Inspect: `dreamrsi status --brief`, `dreamrsi report`, `dreamrsi replay --policy F --world runs/iter_0001`.
 
+## Other harnesses (Codex CLI, Kimi Code CLI, kimi-cli, DSH)
+Same loop, same files. Use the `dream-rsi` MCP tools (`dreamrsi_step`, `dreamrsi_status`, `dreamrsi_report`,
+`dreamrsi_init`, `dreamrsi_run_start`/`dreamrsi_run_status`) or the `dreamrsi` CLI, and dispatch the
+harness's own subagents for `spawn_discovery` / `spawn_developer` (Kimi: `dream-rsi-discovery`,
+`dream-rsi-policy-developer`; DSH: `subagent`; Codex: `dreamrsi_run_start` with worker `codex`). Install with
+`dreamrsi-install-harness <codex|kimi|kimi-cli|dsh>`. Details: [references/operator-protocol.md](references/operator-protocol.md).
+
 ## Guardrails (from the paper and the spec)
 - Policies are **prefix-only, deterministic code** with one `beta` knob and a `plan_grid`; they run in a
   sandbox behind an AST gate. Illegal/crashing versions are disqualified, never the run.
