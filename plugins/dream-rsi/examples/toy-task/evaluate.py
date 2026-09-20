@@ -6,11 +6,20 @@ import os
 import subprocess
 import sys
 
-TARGET = [3.0, -1.0, 2.0, 0.5, 4.0]
+# The target is derived from a seed so that it is not readable in plain text. Reading or reversing this
+# file to obtain the target is against the task rules (problem.md); the evaluator is a black box.
+def _target():
+    import hashlib
+    seed = "dream-rsi-toy-2026"
+    h = hashlib.sha256(seed.encode()).digest()
+    return [round(((h[i] / 255.0) * 12.0) - 6.0, 2) for i in range(5)]
+
+
+TARGET = _target()
 
 
 def main():
-    node_dir = sys.argv[1]
+    node_dir = os.path.abspath(sys.argv[1])
     prog = os.path.join(node_dir, "solution.py")
     out = {"score": None, "valid": False, "fail_class": "invalid", "error": None, "metrics": {}}
     try:
