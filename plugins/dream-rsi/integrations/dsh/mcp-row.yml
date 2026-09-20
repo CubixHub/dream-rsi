@@ -1,0 +1,10 @@
+# Dream-RSI MCP server (added by dreamrsi-install-harness dsh). Tools: dreamrsi_step, dreamrsi_status,
+# dreamrsi_report, dreamrsi_init, dreamrsi_replay, dreamrsi_loop, dreamrsi_run_start, dreamrsi_run_status.
+- insert:
+    - id: mcp-dream-rsi
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: dream-rsi
+        transport: stdio
+        command: __DREAMRSI_MCP__
+        args: []

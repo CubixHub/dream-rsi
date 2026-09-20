@@ -17,13 +17,37 @@ agent is never retrained — only the exploration policy improves.
 ## Install
 
 ```bash
+# Claude Code (plugin)
 claude plugin marketplace add ~/dream-rsi        # this repo is a local marketplace
 claude plugin install dream-rsi@dream-rsi
-# or, for one session only:
-claude --plugin-dir ~/dream-rsi/plugins/dream-rsi
+# Codex CLI, Kimi Code CLI, kimi-cli, DSH (web / tui / headless)
+~/dream-rsi/plugins/dream-rsi/bin/dreamrsi-install-harness all      # or: codex | kimi | kimi-cli | dsh
 ```
 
-Requirements: Python 3.10+ (stdlib only), Claude Code ≥ 2.1.178.
+Requirements: Python 3.10+ (stdlib only). Claude Code ≥ 2.1.178 for the plugin; Codex CLI ≥ 0.154,
+Kimi Code CLI ≥ 0.42, kimi-cli ≥ 1.39, DSH ≥ 0.1.5 for the other integrations.
+
+## Harnesses
+
+The loop is harness-agnostic: state is files in `.dream-rsi/`, deterministic work is `dreamrsi step`,
+and the `dream-rsi` **MCP server** (`dreamrsi_step`, `dreamrsi_status`, `dreamrsi_report`,
+`dreamrsi_run_start`, …) exposes it as native tools everywhere. See [docs/HARNESSES.md](docs/HARNESSES.md).
+
+| Harness | Native surface | Parallel discovery agents | Keep-going |
+|---|---|---|---|
+| Claude Code | `/dream-rsi:*` commands, skill, agents, Stop hook | Agent tool subagents / teammates / Workflow | Stop hook |
+| Codex CLI | `/prompts:dream-rsi-run` (+init/status/report/cancel), skill, MCP tools, hooks | `codex exec` workers via `dreamrsi_run_start` | Stop hook (`decision: block`) |
+| Kimi Code CLI | `/skill:dream-rsi`, `kimi --agent dream-rsi-orchestrator`, MCP tools | `dream-rsi-discovery` / `dream-rsi-policy-developer` sub-agents or `kimi -p` workers | `[[hooks]] Stop` |
+| kimi-cli | `kimi-cli --agent-file ~/.kimi/agents/dream-rsi/agent.yaml`, MCP tools | `dream-rsi-discovery` / `dream-rsi-developer` subagents or `kimi-cli --print` workers | loop driven by `dreamrsi run` |
+| DSH web / tui / headless | "Dream-RSI mode" agent preset, `dream-rsi` skill, MCP tools in all three profiles | `subagent` tool or `dsh --profile headless` workers | `ralph` tool / `dreamrsi_run_start` |
+
+Headless from any shell: `dreamrsi run --engine headless --worker codex|kimi|kimi-cli|dsh|claude --iterations N`.
+
+## Honcho
+
+Off by default. Set `task.json: memory.honcho.enabled = true` (or `DREAMRSI_HONCHO=1`) and the loop posts
+one message per milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) to the local
+Honcho (workspace `infra`, session `dream-rsi-<task>`, peer = `memory.honcho.peer`). Fail-open.
 
 ## Quick start
 

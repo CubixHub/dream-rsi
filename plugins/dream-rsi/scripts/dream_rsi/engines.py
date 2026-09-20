@@ -1,7 +1,8 @@
-"""Non-session engines for ``dreamrsi run``: ``mock`` (deterministic, offline) and ``headless`` (``claude -p``).
+"""Non-session engines for ``dreamrsi run``: ``mock`` (deterministic, offline) and ``headless``
+(one CLI worker process per attempt; worker = claude|codex|kimi|kimi-cli|dsh|custom, see workers.py).
 
-The in-session engines (``subagents``/``teammates``/``workflow``) are performed by Claude itself
-following the action returned by ``dreamrsi step``; they need nothing here.
+The in-session engines (``subagents``/``teammates``/``workflow``) are performed by the harness's own
+agent following the action returned by ``dreamrsi step``; they need nothing here.
 """
 from __future__ import annotations
 
@@ -14,16 +15,17 @@ import subprocess
 import sys
 
 from .config import Task
+from .workers import run_worker, worker_available, WorkerError
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def get_engine(name: str, task: Task, model: str | None = None):
+def get_engine(name: str, task: Task, model: str | None = None, worker: str | None = None):
     if name == "mock":
         return MockEngine(task)
     if name == "headless":
-        return HeadlessEngine(task, model)
-    raise ValueError(f"engine {name!r} cannot run outside a Claude Code session; use `dreamrsi step` in-session")
+        return HeadlessEngine(task, model=model, worker=worker)
+    raise ValueError(f"engine {name!r} cannot run outside an agent session; use `dreamrsi step` in-session")
 
 
 class MockEngine:
@@ -32,7 +34,6 @@ class MockEngine:
     def __init__(self, task: Task):
         self.task = task
 
-    # discovery: hill-climb the toy vector deterministically from the parent's solution
     def discovery(self, action: dict) -> None:
         for c in action["cells"]:
             node_dir = c["node_dir"]
@@ -42,7 +43,7 @@ class MockEngine:
                 with open(prog, "w") as f:
                     f.write("import json\nraise RuntimeError('simulated bug')\n")
             else:
-                parent = _read_vec(os.path.join(c.get("node_dir"), self.task["eval_program"]))  # copied parent workspace
+                parent = _read_vec(os.path.join(c.get("node_dir"), self.task["eval_program"]))
                 vec = list(parent) if parent else [0.0] * 5
                 i = (h >> 8) % len(vec)
                 step = ((h >> 16) % 7 - 3) * 0.5 or 0.5
@@ -53,7 +54,6 @@ class MockEngine:
                 f.write(f"# mock proposal {c['cell']}\n\nDeterministic perturbation of the parent vector.\n")
             open(os.path.join(node_dir, "AGENT_DONE"), "w").close()
 
-    # developer: cycle through a small library of alternative policies
     def developer(self, action: dict) -> None:
         lib = os.path.join(PLUGIN_ROOT, "templates", "mock_policies")
         names = sorted(n for n in os.listdir(lib) if n.endswith(".py"))
@@ -76,37 +76,33 @@ def _read_vec(path: str):
 
 
 class HeadlessEngine:
-    """Runs each agent as ``claude -p`` in the node workspace. Requires the claude CLI on PATH."""
+    """Runs each attempt as one non-interactive CLI process of the chosen worker harness."""
 
-    def __init__(self, task: Task, model: str | None = None):
+    def __init__(self, task: Task, model: str | None = None, worker: str | None = None):
         self.task = task
-        self.model = model or task["agent"]["model"]
-        self.dev_model = task["agent"].get("developer_model", self.model)
-        self.max_turns = int(task["agent"].get("max_turns", 40))
+        a = task["agent"]
+        self.worker = worker or a.get("worker") or "claude"
+        if self.worker not in ("claude", "codex", "kimi", "kimi-cli", "dsh", "custom"):
+            raise WorkerError(f"unknown worker {self.worker!r}")
+        if not worker_available(self.worker):
+            raise WorkerError(f"worker {self.worker!r} is not on PATH")
+        wm = a.get("worker_model")
+        self.model = model or (a["model"] if self.worker == "claude" else wm)
+        self.dev_model = model or (a.get("developer_model", a["model"]) if self.worker == "claude"
+                                   else (a.get("developer_worker_model") or wm))
+        self.max_turns = int(a.get("max_turns", 40))
+        self.timeout = float(a.get("worker_timeout_sec", 3600))
+        self.template = a.get("command")
+        self.extra = list(a.get("worker_args") or [])
 
-    def _claude(self, prompt: str, cwd: str, model: str, add_dirs: list[str]) -> dict:
-        cmd = ["claude", "-p", prompt, "--output-format", "json", "--model", model,
-               "--permission-mode", "acceptEdits", "--max-turns", str(self.max_turns),
-               "--allowedTools", "Read,Write,Edit,Bash,Glob,Grep", "--plugin-dir", PLUGIN_ROOT,
-               "--no-chrome", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
-        # --strict-mcp-config drops the user's MCP servers from the worker's context (they are not needed
-        # for an attempt and would otherwise dominate the prompt cost).
-        for d in add_dirs:
-            cmd += ["--add-dir", d]
-        try:
-            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=3600)
-            try:
-                return json.loads(proc.stdout.strip().splitlines()[-1])
-            except Exception:  # noqa: BLE001
-                return {"error": proc.stderr[-1000:], "stdout": proc.stdout[-1000:]}
-        except subprocess.TimeoutExpired:
-            return {"error": "timeout"}
+    def _run(self, prompt_file: str, node_dir: str, model: str | None) -> dict:
+        return run_worker(self.worker, prompt_file, project_dir=self.task.project_dir, node_dir=node_dir,
+                          model=model, max_turns=self.max_turns, timeout=self.timeout,
+                          command_template=self.template, extra_args=self.extra)
 
     def discovery(self, action: dict) -> None:
         def one(c):
-            with open(c["prompt_file"], "r", encoding="utf-8") as f:
-                prompt = f.read()
-            r = self._claude(prompt, c["node_dir"], self.model, [self.task.root])
+            r = self._run(c["prompt_file"], c["node_dir"], self.model)
             with open(os.path.join(c["node_dir"], "agent_result.json"), "w") as f:
                 json.dump(r, f, indent=2, default=str)
             return c["cell"]
@@ -114,12 +110,14 @@ class HeadlessEngine:
             list(ex.map(one, action["cells"]))
 
     def developer(self, action: dict) -> None:
-        with open(action["prompt_file"], "r", encoding="utf-8") as f:
-            prompt = f.read()
-
         def one(out):
-            r = self._claude(prompt + f"\n\nWrite the module to exactly this path: {out}", os.path.dirname(out),
-                             self.dev_model, [self.task.root])
+            vdir = os.path.dirname(out)
+            pf = os.path.join(vdir, "PROMPT.for-" + os.path.basename(out) + ".md")
+            with open(action["prompt_file"], "r", encoding="utf-8") as f:
+                prompt = f.read()
+            with open(pf, "w", encoding="utf-8") as f:
+                f.write(prompt + f"\n\nWrite the module to exactly this path: {out}\n")
+            r = self._run(pf, vdir, self.dev_model)
             with open(out + ".agent_result.json", "w") as f:
                 json.dump(r, f, indent=2, default=str)
         with cf.ThreadPoolExecutor(max_workers=len(action["output_files"])) as ex:

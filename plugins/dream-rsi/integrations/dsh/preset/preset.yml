@@ -1,0 +1,7 @@
+name: Dream-RSI mode
+description: >-
+  Recursive self-improvement of exploration (Zheng et al. 2026, arXiv:2609.14858). The agent orchestrates
+  the Dream-RSI loop in the current workspace: online exploration with parallel discovery subagents, frozen
+  discovery trees as replay simulators, dreaming-based rewriting of the executable exploration policy, and
+  redeployment. All deterministic work runs through the `dreamrsi` CLI / dream-rsi MCP tools; the agent only
+  performs the LLM actions the loop returns. Ships the `dream-rsi` skill.

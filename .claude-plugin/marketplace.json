@@ -1,18 +1,26 @@
 {
   "name": "dream-rsi",
-  "owner": { "name": "danrodd" },
+  "owner": {
+    "name": "danrodd"
+  },
   "metadata": {
     "description": "Dream-RSI: recursive self-improvement of exploration policies via replay simulators, as a native Claude Code loop",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "plugins": [
     {
       "name": "dream-rsi",
       "source": "./plugins/dream-rsi",
-      "description": "Run the Dream-RSI loop (online explore → replay simulator → dreaming policy improvement) inside any Claude Code session",
-      "version": "1.0.0",
+      "description": "Run the Dream-RSI loop (online explore \u2192 replay simulator \u2192 dreaming policy improvement) inside any Claude Code session",
+      "version": "1.1.0",
       "category": "productivity",
-      "keywords": ["dream-rsi", "recursive-self-improvement", "exploration", "replay", "agentic-loop"]
+      "keywords": [
+        "dream-rsi",
+        "recursive-self-improvement",
+        "exploration",
+        "replay",
+        "agentic-loop"
+      ]
     }
   ]
 }

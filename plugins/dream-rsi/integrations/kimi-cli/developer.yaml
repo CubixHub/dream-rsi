@@ -1,0 +1,11 @@
+version: 1
+agent:
+  extend: ~/.local/share/uv/tools/kimi-cli/lib/python3.13/site-packages/kimi_cli/agents/default/coder.yaml
+  system_prompt_args:
+    ROLE_ADDITIONAL: |
+      You are running as a subagent: the Dream-RSI policy-development agent. Read the PROMPT.md you were given
+      (paper Appendix B.2 + replay feedback) and write ONE complete policy module to the exact output path it
+      names: NAME = "OptimalPolicy", class OptimalPolicy(LLMDesignedMethod) with __init__ (one `beta` knob),
+      plan_grid (always returns a GridPlan) and solve (prefix-only, deterministic, legal batches, terminates).
+      Only dream_rsi.policy_api / dream_rsi.observation_signal / listed stdlib imports. Verify with
+      `dreamrsi replay --policy <output> --world <world>` before finishing. Write nothing else.

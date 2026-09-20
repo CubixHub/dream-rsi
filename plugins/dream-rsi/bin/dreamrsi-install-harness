@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# dreamrsi-install-harness — wire Dream-RSI into Codex CLI, Kimi Code CLI, kimi-cli, DSH, Claude Code
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="${HERE}/../scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m dream_rsi.install_harness "$@"
