@@ -46,5 +46,5 @@ Legend: [ ] todo · [~] in progress · [x] done · owner in parentheses.
 - `tests/run_tests.sh`: 130 tests OK (~9 s). `dreamrsi selftest`: PASS (mock engine, 2 iterations).
 - In-session run (subagents engine, W=2, K1=2, M=2, toy task): 4 real discovery agents → world frozen → dream: v0 V=9.9700, developer v1 V=9.9775 (3 reveals vs 4) → v1 selected/deployed → `done`; Stop hook disarmed on completion.
 - Fresh headless session: all 9 `/dream-rsi:*` commands, the skill, both agent types, the workflow and `dreamrsi` on PATH registered.
-- Headless engine run (`claude -p` workers): see README / headless-demo log.
+- Headless engine run (`claude -p` sonnet workers, W=2, K1=2, M=2, 1 iteration): completed in 19 min; 4 discovery calls (~$0.65 each) + 1 developer call (~$1.8); best 0.68 vs baseline 0.32; v1 tied v0 → incumbent retained (tie rule). Workers ran before the MCP-context trim; later runs are cheaper.
 - Toy-task fix: discovery agents read the hidden target from `evaluate.py`; target is now seed-derived and the problem statement forbids evaluator inspection.
