@@ -1,0 +1,15 @@
+{
+  "name": "toy-task",
+  "problem_file": "problem.md",
+  "eval_program": "solution.py",
+  "evaluate": "python3 evaluate.py {node_dir}",
+  "eval_timeout_sec": 60,
+  "score_scale": 10.0,
+  "score_direction": "max",
+  "workers": 3,
+  "rounds_k1": 4,
+  "replay_rounds_k2": 6,
+  "revisions_m": 2,
+  "grid": {"hard_max_branch_count": 6, "hard_max_refine_count": 6},
+  "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet", "max_turns": 30}
+}

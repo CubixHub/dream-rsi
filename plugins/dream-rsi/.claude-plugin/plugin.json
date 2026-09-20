@@ -1,0 +1,11 @@
+{
+  "name": "dream-rsi",
+  "displayName": "Dream-RSI Loop",
+  "version": "1.0.0",
+  "description": "Recursive self-improvement of exploration policies (Dream-RSI, arXiv:2609.14858) as a native Claude Code agentic loop: online explore with parallel discovery agents, freeze discovery trees into replay simulators, dream over them to rewrite the exploration policy, redeploy.",
+  "author": { "name": "danrodd" },
+  "homepage": "https://www.dream-rsi.com/",
+  "repository": "https://github.com/zhengkid/Dream-RSI",
+  "license": "MIT",
+  "keywords": ["dream-rsi", "rsi", "exploration-policy", "replay-simulator", "agent-loop", "discovery"]
+}
