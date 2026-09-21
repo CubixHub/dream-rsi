@@ -109,6 +109,11 @@ frozen world ─► replay v0..vM ─► [4] trajectory diagnosis in feedback.md
 Feature 6 is the only one that changes what gets recorded (score-less `screened` nodes), so it has its
 own switch and should stay on or off for a whole run: `dreamrsi-jev toggle screening off`.
 
+**Screening budget.** Skipping (duplicates and speculative screening together) is capped per round:
+at most `screening_budget.max_skip_fraction` (0.5) of the batch, and at least `min_evaluated` (1) cell
+always reaches the evaluator. This guarantees every round produces scored nodes even when the judge
+dislikes a whole batch (observed live: content-free proposals were all flagged as repeats).
+
 ## 4. Commands
 
 ```

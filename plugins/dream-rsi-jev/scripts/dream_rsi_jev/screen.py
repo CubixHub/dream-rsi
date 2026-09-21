@@ -11,8 +11,35 @@ it stays behind its own switch and is evaluated separately (docs/VARIANT-JEV.md)
 from __future__ import annotations
 
 import os
+import threading
 
 from dream_rsi.tree import read_json, atomic_write_json
+
+_LEDGER_LOCK = threading.Lock()
+
+
+def _skip_allowed(task, node_dir: str) -> bool:
+    """Per-round screening budget: skip at most ``max_skip_fraction`` of the batch and always leave
+    ``min_evaluated`` cells to the evaluator. Ledger lives next to the batch (one evaluator process at a time)."""
+    it_dir = os.path.dirname(os.path.dirname(node_dir))
+    pend = read_json(os.path.join(it_dir, "pending_batch.json")) or {}
+    batch = int(len(pend.get("cells") or []) or 1)
+    b = jev_config(task).get("screening_budget", {})
+    max_skips = min(int(batch * float(b.get("max_skip_fraction", 0.5))), max(0, batch - int(b.get("min_evaluated", 1))))
+    path = os.path.join(it_dir, "jev_screen_ledger.json")
+    with _LEDGER_LOCK:
+        led = read_json(path) or {}
+        key = str(pend.get("round", 0))
+        skipped = list(led.get(key) or [])
+        cid = os.path.basename(node_dir)
+        if cid in skipped:
+            return True
+        if len(skipped) >= max_skips:
+            return False
+        skipped.append(cid)
+        led[key] = skipped
+        atomic_write_json(path, led)
+        return True
 from .client import get_client, noul, choice, score, expected_unit, clip_text, JevError
 from .config import jev_config, feature, enabled
 from .context import read, problem_summary, parent_dir, prior_proposals, attempt_score, is_cell_dir
@@ -89,12 +116,12 @@ def screen(task, node_dir: str, ctx: dict) -> dict | None:
     try:
         if enabled(task, "novelty"):
             nov = _novelty(task, node_dir)
-            if nov and nov.get("duplicate") and feature(task, "novelty").get("skip_duplicates", True):
+            if nov and nov.get("duplicate") and feature(task, "novelty").get("skip_duplicates", True) and _skip_allowed(task, node_dir):
                 return {"skip": True, "fail_class": "duplicate",
                         "error": f"screened as a repeat of an earlier mechanism (novelty_p={nov['novelty_p']})"}
         if enabled(task, "speculative"):
             scr = _speculative(task, node_dir)
-            if scr and scr.get("screened_out"):
+            if scr and scr.get("screened_out") and _skip_allowed(task, node_dir):
                 return {"skip": True, "fail_class": "screened",
                         "error": f"speculative screening: p_beats_parent={scr['p_beats_parent']} < min_p"}
     except JevError as e:
