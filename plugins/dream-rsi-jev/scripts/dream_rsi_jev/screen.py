@@ -42,7 +42,7 @@ def _skip_allowed(task, node_dir: str) -> bool:
         return True
 from .client import get_client, noul, choice, score, expected_unit, clip_text, JevError
 from .config import jev_config, feature, enabled
-from .context import read, problem_summary, parent_dir, prior_proposals, attempt_score, is_cell_dir
+from .context import read, problem_summary, parent_dir, prior_digests, attempt_score, is_cell_dir
 
 BEATS_LEVELS = [
     "almost certainly worse than or equal to the parent: no substantive change, or a change that plainly breaks the contract",
@@ -62,7 +62,9 @@ def _novelty(task, node_dir: str) -> dict | None:
     prop = read(os.path.join(node_dir, "proposal.md"), int(f.get("excerpt_chars", 1200)))
     if not prop.strip():
         return None
-    priors = prior_proposals(task, node_dir, int(f.get("max_prior", 12)), int(f.get("excerpt_chars", 1200)))
+    priors = prior_digests(task, node_dir, int(f.get("max_prior", 12)), int(f.get("excerpt_chars", 1200)),
+                           int(f.get("full_detail_n", 4)), int(f.get("digest_chars", 200)),
+                           float(f.get("min_mechanism_confidence", 0.5)))
     client = get_client(task, jev_config(task))
     state = {"problem": problem_summary(task, 800), "this_proposal": prop,
              "prior_proposals": [{"id": p["id"], "proposal": p["proposal"], "score": p["score"]} for p in priors]}

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import time
 
 from . import __version__
 from .config import Task, ConfigError, find_run_dir, RUN_DIRNAME, DEFAULTS
@@ -458,6 +459,14 @@ def cmd_run(args):
             engine.discovery(action)
         elif a == "spawn_developer":
             engine.developer(action)
+        elif a in ("busy", "evaluating"):
+            # self-discovered (iter4 b02a00): transient contention with another step or a detached evaluator on
+            # the same root is a wait, not a failure (a stale lock is broken by RunLock's own staleness rule).
+            wait = float(action.get("retry_after_sec", 5))
+            if not args.quiet:
+                print(f"[step {steps}] {a}: waiting {wait:g}s", file=sys.stderr)
+            time.sleep(wait)
+            steps -= 1
         else:
             raise CliError(f"unexpected action {a}", 2)
     raise CliError("max steps exceeded", 2)

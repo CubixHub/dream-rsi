@@ -182,3 +182,87 @@ class TestBetterCandidateWinsAndDisqualifiedIsRejected(DreamTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSelfRunIterations3And4(DreamTestBase):
+    """Improvements discovered by iterations 3–4 of the 2026-09-21 self-run (docs/SELF-RUN-2026-09-21.md)."""
+
+    def test_pressure_signals_width_and_stop(self):
+        from dream_rsi.replay import pressure_signals
+        # one round: 3 legal, 3 workers, but the policy opened only one cell -> width choice, no branch pressure
+        trail = [{"round": 1, "batch": ["a"], "legal_before": 3, "workers": 3}]
+        s = pressure_signals(trail, "max_rounds", 3)
+        self.assertTrue(s["had_width_pressure"]); self.assertFalse(s["had_selection_pressure"])
+        self.assertTrue(s["had_choice_pressure"])
+        # forced batches, then an empty batch while 2 actions were still legal -> stop choice
+        trail = [{"round": 1, "batch": ["a", "b", "c"], "legal_before": 3, "workers": 3}]
+        s = pressure_signals(trail, "empty_batch", 3, legal_at_stop=2)
+        self.assertTrue(s["had_stop_pressure"]); self.assertFalse(s["had_width_pressure"])
+        s = pressure_signals(trail, "empty_batch", 3, legal_at_stop=0)
+        self.assertFalse(s["had_stop_pressure"]); self.assertFalse(s["had_choice_pressure"])
+        self.assertFalse(pressure_signals([], "empty_batch", 3)["had_choice_pressure"])
+
+    def _fixture_versions(self, t, pressure_v0, pressure_v1, V0=0.5, V1=0.6):
+        for m, V, pressure in ((0, V0, pressure_v0), (1, V1, pressure_v1)):
+            vdir = D.version_dir(self.task, t, m)
+            os.makedirs(vdir, exist_ok=True)
+            with open(os.path.join(vdir, "policy.py"), "w", encoding="utf-8") as f:
+                f.write(f"# version v{m}\n")
+            atomic_write_json(os.path.join(vdir, "score.json"), {
+                "m": m, "label": "incumbent" if m == 0 else "developer m=1", "V": V, "pareto": {"reward": 0.1 * (m + 1)},
+                "per_world": [{"world": "iter_0001", "V": V, "had_selection_pressure": False,
+                               "had_width_pressure": pressure, "had_stop_pressure": False, "had_choice_pressure": pressure}]})
+        atomic_write_json(D.dream_state_path(self.task, t), {
+            "iteration": t, "status": "evaluated",
+            "versions": [{"m": 0, "V": V0, "label": "incumbent", "pareto": 0.1, "disqualified": None},
+                         {"m": 1, "V": V1, "label": "developer m=1", "pareto": 0.2, "disqualified": None}]})
+
+    def test_select_measures_the_winner_and_flags_evidence_free_promotion(self):
+        self._fixture_versions(1, pressure_v0=True, pressure_v1=False)
+        sel = D.select(self.task, 1)
+        self.assertEqual(sel["winner"], "v1")
+        c = sel["contention"]
+        self.assertEqual(c["measured_on"], "v1")
+        self.assertTrue(c["evidence_free"]); self.assertTrue(c["promoted_challenger"]); self.assertFalse(c["evidence_free_tie"])
+        self.assertEqual(c["pressure_breakdown"], {"branch": 0, "width": 0, "stop": 0})
+        self.assertIn("evidence-free", sel["note"])
+        with open(self.task.policy_file(), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# version v1\n")
+
+    def test_require_pressure_to_promote_gate_keeps_incumbent(self):
+        self.task.data["selection"]["require_pressure_to_promote"] = True
+        self.task.save() if hasattr(self.task, "save") else None
+        self._fixture_versions(1, pressure_v0=True, pressure_v1=False)
+        sel = D.select(self.task, 1)
+        self.assertEqual(sel["winner"], "v0")
+        self.assertEqual(sel["contention"]["promotion_blocked"]["blocked_version"], "v1")
+        self.assertIn("promotion blocked", sel["note"])
+        with open(self.task.policy_file(), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# version v0\n")
+        # a challenger that did exercise a choice is promoted even with the gate on
+        self._fixture_versions(2, pressure_v0=False, pressure_v1=True)
+        sel = D.select(self.task, 2)
+        self.assertEqual(sel["winner"], "v1"); self.assertFalse(sel["contention"]["evidence_free"])
+
+    def test_developer_prompt_inlines_only_the_latest_feedback(self):
+        t = 1
+        big = {}
+        for m, size in ((0, 7060), (1, 14614)):
+            vdir = D.version_dir(self.task, t, m)
+            os.makedirs(vdir, exist_ok=True)
+            body = f"# Version v{m} feedback\n\n## Source of this version\n\n```python\n# v{m}\n```\n"
+            body += ("x" * 80 + "\n") * ((size - len(body)) // 81)
+            big[m] = body
+            with open(os.path.join(vdir, "feedback.md"), "w", encoding="utf-8") as f:
+                f.write(body)
+            atomic_write_json(os.path.join(vdir, "score.json"), {"m": m, "label": "incumbent" if m == 0 else "developer m=1",
+                                                                 "V": 0.80 + 0.1 * m, "pareto": {"reward": 0.2}})
+        prompt = D.render_developer_prompt(self.task, t, 2, [0, 1], [])
+        self.assertIn(big[1], prompt)                                  # latest version verbatim
+        self.assertEqual(prompt.count("## Source of this version"), 1)   # v0's source block is not inlined
+        self.assertIn("v0 (incumbent): V=0.8000", prompt)              # digest line carries the score
+        block_start = prompt.index("## Earlier versions of this dreaming round")
+        block = prompt[block_start: prompt.index(big[1]) + len(big[1])]
+        self.assertLessEqual(len(block.encode("utf-8")), 15000)        # old scheme: 21,674 bytes for the same fixtures
+        digest_line = [l for l in prompt.splitlines() if l.startswith("- v0 (")][0]
+        self.assertLessEqual(len(digest_line.encode("utf-8")), 300)

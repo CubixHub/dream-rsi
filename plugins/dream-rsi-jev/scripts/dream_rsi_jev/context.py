@@ -63,3 +63,31 @@ def prior_proposals(task, node_dir: str, max_prior: int, excerpt: int) -> list[d
         items.append({"id": os.path.relpath(d, runs), "proposal": read(os.path.join(d, "proposal.md"), excerpt),
                       "score": s, "fail_class": fc})
     return items
+
+
+def prior_digests(task, node_dir: str, max_prior: int, excerpt: int, full_detail_n: int = 4,
+                  digest_chars: int = 200, min_mechanism_confidence: float = 0.5) -> list[dict]:
+    """Tiered priors (self-discovered, iter4 b01a00/b01a01): the most recent ``full_detail_n`` items keep their
+    full excerpt; earlier ones collapse to a one-line digest tagged with their own cached mechanism judgment —
+    only when that judgment was confident. Items keep the ``prior_proposals`` shape; a prior without a cached
+    ``eval/jev_novelty.json`` keeps its full excerpt (fail-open)."""
+    items = prior_proposals(task, node_dir, max_prior, excerpt)
+    if int(full_detail_n) <= 0 or len(items) <= int(full_detail_n):
+        return items
+    runs = os.path.dirname(os.path.dirname(os.path.dirname(node_dir)))
+    out = []
+    for i, it in enumerate(items):
+        if i >= len(items) - int(full_detail_n):
+            out.append(it)
+            continue
+        d = task.baseline_dir() if it["id"] == "baseline" else os.path.join(runs, it["id"])
+        nov = read_json(os.path.join(d, "eval", "jev_novelty.json")) or {}
+        if not nov:
+            out.append(it)
+            continue
+        mech, conf = nov.get("mechanism"), nov.get("mechanism_confidence")
+        tag = f"[{mech}] " if mech and conf is not None and float(conf) >= float(min_mechanism_confidence) else ""
+        flat = " ".join((it.get("proposal") or "").split())
+        head = flat if len(flat) <= int(digest_chars) else flat[: int(digest_chars)].rstrip() + "…"
+        out.append({**it, "proposal": f"{tag}score={it.get('score')} — {head}", "digest": True})
+    return out

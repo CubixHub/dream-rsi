@@ -144,7 +144,7 @@ one request per evaluation. `examples/jev-judge-task` is a complete example.
 
 `enabled` · `model` (`jev-latest`) · `mock` (null = auto) · `cache` · `timeout_sec` ·
 `features.failure_triage.{override_fail_class, min_confidence}` ·
-`features.novelty.{max_prior, excerpt_chars, duplicate_threshold, skip_duplicates, taxonomy}` ·
+`features.novelty.{max_prior, excerpt_chars, full_detail_n, digest_chars, min_mechanism_confidence, duplicate_threshold, skip_duplicates, taxonomy}` ·
 `features.judge.rubric` · `features.diagnosis.enabled` ·
 `features.candidate_screen.{mode: warn|reject, reject_threshold}` ·
 `features.speculative.{enabled, min_p, order_cells, artifact_chars}`.

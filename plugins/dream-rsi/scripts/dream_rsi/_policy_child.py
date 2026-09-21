@@ -106,8 +106,13 @@ def main():
         else:
             q.stop_reason = q.stop_reason or "empty_batch"
         res = policy_api.finalize_result(q, res)
+        try:
+            legal_at_stop = len(q.legal_actions())
+        except Exception:  # noqa: BLE001
+            legal_at_stop = None
         emit({"status": "ok", "result": {**res.to_dict(), "revealed": q.revealed_ids(),
-                                         "trail": q.trail(), "stop_reason": q.stop_reason}})
+                                         "trail": q.trail(), "stop_reason": q.stop_reason,
+                                         "legal_at_stop": legal_at_stop}})
     except NeedExecution as ne:
         emit({"status": "need_execution", "batch": ne.batch, "round": ne.round_index,
               "revealed": q.revealed_ids(), "rounds_used": q.rounds_used})

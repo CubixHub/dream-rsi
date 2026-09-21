@@ -17,8 +17,9 @@ DEFAULTS = {
         # 1. failure triage (enricher)
         "failure_triage": {"enabled": True, "override_fail_class": True, "min_confidence": 0.6},
         # 2. novelty + mechanism tagging (screener + enricher)
+        # self-discovered (iter4 b01a00/b01a01): tiered priors — the newest full_detail_n in full, the rest as digests
         "novelty": {"enabled": True, "max_prior": 12, "excerpt_chars": 1200, "duplicate_threshold": 0.10,
-                    "skip_duplicates": True,
+                    "skip_duplicates": True, "full_detail_n": 4, "digest_chars": 200, "min_mechanism_confidence": 0.5,
                     "taxonomy": {"data-structure": "changes the core data structure or representation",
                                  "algorithm": "changes the algorithmic approach or complexity class",
                                  "parameter-tuning": "keeps the mechanism, adjusts constants/thresholds/sizes",
