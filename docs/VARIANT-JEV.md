@@ -45,7 +45,7 @@ plugins/dream-rsi-jev/
                               screen.py (2, 6) · judge.py (3) · feedback.py (4) · candidate_screen.py (5) · cli.py
   commands/ init.md toggle.md doctor.md     skills/dream-rsi-jev/SKILL.md
   examples/jev-judge-task/    design-note task judged by a 4-dimension rubric (+ gate)
-  tests/                      11 tests (mock client)
+  tests/                      16 tests (mock client)
 ```
 
 `dreamrsi-jev init` wires the hooks into the run's `task.json`:

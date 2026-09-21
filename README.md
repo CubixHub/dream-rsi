@@ -101,6 +101,8 @@ Scores are canonical larger-is-better: set `score_direction: "min"` for lower-is
 | `beta1`, `beta2` | Equation 1 cost and parallelism weights | 0.01 / 0.005 |
 | `beta_sweep`, `pareto_lambda`, `selection.metric` | App. B.2 beta sweep feedback; `eq1` or `pareto` selection | … |
 | `grid.hard_max_branch_count` / `hard_max_refine_count` | caps for `plan_grid` | 8 / 8 |
+| `grid.cold_start_margin` | extra roots in the cold-start grid so iteration-1 dreaming can discriminate policies (self-discovered) | 1 |
+| `selection.require_pressure_to_promote` | keep the incumbent when the winning challenger showed no branch/width/stop choice in any replay world (self-discovered) | false |
 | `agent.engine` | `subagents` (in-session), `teammates`, `workflow`, `headless`, `mock` | subagents |
 | `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `custom` | claude |
 | `agent.model` / `agent.developer_model` / `agent.worker_model` | models (Claude aliases for `claude`; native names for other workers) | sonnet |
@@ -142,7 +144,8 @@ dreamrsi-jev toggle screening off                      # feature 6 off for an A/
 The Jev API (`POST https://api.typesafe.ai/v1/systemone`, bearer key, `jev-latest`), how each feature
 uses it, rubric authoring and configuration: [plugins/dream-rsi-jev/README.md](plugins/dream-rsi-jev/README.md).
 Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The system was also run **on itself**
-(propose improvements to Dream-RSI + Jev, judged by Jev): twelve grounded proposals, six implemented —
+(propose improvements to Dream-RSI + Jev, judged by Jev) for four iterations: twenty grounded proposals,
+twelve implemented (1.2.1 and 1.3.0), and the loop's own dream replaced its policy twice —
 [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
 
 ## Honcho (optional)
@@ -180,14 +183,15 @@ plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
                              rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh}/       other harnesses
-  templates/ examples/toy-task/ tests/ (172 tests)
+  templates/ examples/toy-task/ tests/ (184 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 172 unit/integration tests, ~12 s, no network
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 184 unit/integration tests, ~20 s, no network
+cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```
 
