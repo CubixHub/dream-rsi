@@ -249,6 +249,13 @@ def evaluate_cells(task: Task, t: int, cells: list[str] | None = None, paralleli
     if not p:
         return {"total": 0, "done": 0, "evaluated": []}
     todo = cells_needing_evaluation(task, t, cells)
+    from . import ext
+    order_fn = ext.single(task, "cell_order")
+    if order_fn and todo:
+        try:
+            todo = list(order_fn(task, todo))
+        except Exception as e:  # noqa: BLE001
+            ext._warn(task, f"cell_order hook failed: {e}")
     total = len(p["detail"])
     n = max(1, int(parallelism or task.data.get("eval_parallelism") or task.workers))
     prog = {"iteration": t, "round": p["round"], "total": total, "done": total - len(todo), "todo": [c["cell"] for c in todo],
@@ -346,7 +353,7 @@ def evaluate_pending(task: Task, t: int, log=None, parallelism: int | None = Non
         node = Node(id=cid, branch=c["branch"], attempt=c["attempt"], parent_id=parent.id if parent else None,
                     seq=tree.next_seq(), round=round_no, created_at=now_iso(), score=v["canonical"],
                     raw_score=v["raw_score"], valid=bool(v["valid"]), evaluated=bool(v["evaluated"]),
-                    fail_class=v["fail_class"], error=v["error"], metrics=v["metrics"],
+                    fail_class=v["fail_class"], error=v["error"], metrics=v["metrics"], tags=list(v.get("tags") or []),
                     artifact_hash=artifact_hash(os.path.join(node_dir, task["eval_program"])),
                     agent_calls=1, cost={"eval_sec": v.get("elapsed_sec")})
         tree.add(node)

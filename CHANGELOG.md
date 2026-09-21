@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-09-21
+- New variant plugin `dream-rsi-jev` (TypeSafe System One / Jev): six features as recorded observations
+  and feedback; mock client when no key; `dreamrsi-jev` CLI; rubric-judge evaluator; 11 tests.
+- Main runtime: neutral extension points (`ext.py`: screeners, enrichers, feedback, candidate_screeners,
+  cell_order), `Observation.metrics/tags`, new fail classes `screened`/`duplicate`. Defaults are empty;
+  behaviour unchanged (176 tests).
+
 ## 1.1.1 — 2026-09-21
 - Slow-evaluator fix (reported from DSH): `dreamrsi step --async` / MCP `dreamrsi_step` never block on
   evaluation — a detached evaluator runs and `step` returns `evaluating` with progress until it is done.

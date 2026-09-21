@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Any, Iterable
 
 SCHEMA_VERSION = 1
-FAIL_CLASSES = ("ok", "no_artifact", "compile", "runtime", "timeout", "invalid", "env")
+FAIL_CLASSES = ("ok", "no_artifact", "compile", "runtime", "timeout", "invalid", "env", "screened", "duplicate")
 
 
 class TreeError(ValueError):

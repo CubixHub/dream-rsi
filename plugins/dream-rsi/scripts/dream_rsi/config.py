@@ -37,6 +37,7 @@ DEFAULTS = {
               "max_turns": 40, "worker": "claude", "worker_model": None, "developer_worker_model": None,
               "worker_timeout_sec": 3600, "worker_args": [], "command": None},
     "memory": {"honcho": {"enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None}},
+    "extensions": {"paths": [], "screeners": [], "enrichers": [], "feedback": [], "candidate_screeners": [], "cell_order": None},
     "directions": [],
     "history_dirs": [],
 }

@@ -6,6 +6,6 @@ machine and the CLI. All LLM work (discovery agents, the policy-development agen
 performed by the Claude Code session that drives ``dreamrsi step``.
 """
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 
 ROOT_ID = "r"

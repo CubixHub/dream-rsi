@@ -52,6 +52,8 @@ class Observation:
     delta_vs_parent: float | None
     n_valid: int | None
     n_total: int | None
+    metrics: dict = None      # full node metrics (revealed with the node; variants put enrichments here)
+    tags: tuple = ()
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -237,6 +239,7 @@ class Question:
             error=(node.error[: self._error_head] if node.error else None),
             delta_vs_baseline=dvb, delta_vs_parent=dvp,
             n_valid=_int_or_none(m.get("n_valid")), n_total=_int_or_none(m.get("n_total")),
+            metrics=dict(m), tags=tuple(node.tags or ()),
         )
         self._revealed[node.id] = obs
         self._order.append(node.id)

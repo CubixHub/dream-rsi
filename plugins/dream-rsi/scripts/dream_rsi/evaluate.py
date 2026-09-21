@@ -51,15 +51,50 @@ def _normalize(verdict: dict | None, exit_code: int | None, stderr: str, timed_o
     return out
 
 
+def _enrich(task: Task, node_dir: str, verdict: dict, ctx: dict) -> dict:
+    from . import ext
+    verdict.setdefault("metrics", {})
+    verdict.setdefault("tags", [])
+    for spec, res, err in ext.call(task, "enrichers", node_dir, dict(verdict), ctx):
+        if err:
+            verdict["metrics"].setdefault("_enricher_errors", []).append({spec: err})
+            continue
+        if isinstance(res, dict):
+            for k, v in (res.get("metrics") or {}).items():
+                verdict["metrics"][k] = v
+            for t in res.get("tags") or []:
+                if t not in verdict["tags"]:
+                    verdict["tags"].append(t)
+            if res.get("fail_class") in FAIL_CLASSES:
+                verdict["fail_class"] = res["fail_class"]
+    return verdict
+
+
 def evaluate_node(task: Task, node_dir: str) -> dict:
-    """Returns the normalized verdict and writes ``eval/score.json`` + ``eval/stdout.txt``."""
+    """Returns the normalized verdict and writes ``eval/score.json`` + ``eval/stdout.txt``.
+
+    Extension points (ext.py): ``screeners`` may return a verdict that replaces the evaluator run
+    (e.g. a duplicate or a screened-out attempt); ``enrichers`` may add ``metrics``/``tags`` afterwards.
+    """
+    from . import ext
     eval_dir = os.path.join(node_dir, "eval")
     os.makedirs(eval_dir, exist_ok=True)
     artifact = os.path.join(node_dir, task["eval_program"])
     started = time.time()
+    ctx = {"artifact": artifact, "eval_dir": eval_dir}
+    if os.path.isfile(artifact):
+        for spec, res, err in ext.call(task, "screeners", node_dir, ctx):
+            if isinstance(res, dict) and res.get("skip"):
+                verdict = {"score": None, "valid": False, "evaluated": False,
+                           "fail_class": res.get("fail_class", "screened"), "error": res.get("error"),
+                           "metrics": dict(res.get("metrics") or {}), "tags": list(res.get("tags") or [])}
+                verdict = _enrich(task, node_dir, verdict, ctx)
+                rec = {**verdict, "raw_score": None, "elapsed_sec": round(time.time() - started, 3), "screened_by": spec}
+                atomic_write_json(os.path.join(eval_dir, "score.json"), rec)
+                return {**verdict, "raw_score": None, "canonical": None, "elapsed_sec": rec["elapsed_sec"]}
     if not os.path.isfile(artifact):
         verdict = {"score": None, "valid": False, "evaluated": False, "fail_class": "no_artifact",
-                   "error": f"missing {task['eval_program']}", "metrics": {}}
+                   "error": f"missing {task['eval_program']}", "metrics": {}, "tags": []}
         atomic_write_json(os.path.join(eval_dir, "score.json"), {**verdict, "raw_score": None, "elapsed_sec": 0.0})
         return {**verdict, "raw_score": None, "canonical": None, "elapsed_sec": 0.0}
 
@@ -95,6 +130,8 @@ def evaluate_node(task: Task, node_dir: str) -> dict:
                 except json.JSONDecodeError:
                     continue
     norm = _normalize(verdict, exit_code, stderr, timed_out)
+    norm["tags"] = list((verdict or {}).get("tags") or []) if isinstance(verdict, dict) else []
+    norm = _enrich(task, node_dir, norm, {**ctx, "stdout": stdout[-8000:], "stderr": stderr[-4000:]})
     raw = norm["score"]
     record = {**norm, "raw_score": raw, "score": task.canonical(raw), "elapsed_sec": round(time.time() - started, 3),
               "exit_code": exit_code}

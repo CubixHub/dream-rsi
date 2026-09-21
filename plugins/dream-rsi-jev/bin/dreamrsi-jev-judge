@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# dreamrsi-jev-judge <node_dir> [--rubric rubric.json] — rubric evaluator backed by Jev Score questions
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="${HERE}/../scripts:${HERE}/../../dream-rsi/scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m dream_rsi_jev judge "$@"

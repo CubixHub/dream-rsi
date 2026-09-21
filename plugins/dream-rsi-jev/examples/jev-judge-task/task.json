@@ -1,0 +1,16 @@
+{
+  "name": "jev-judge-task",
+  "problem_file": "problem.md",
+  "eval_program": "solution.md",
+  "evaluate": "__JEV_JUDGE__ {node_dir}",
+  "eval_timeout_sec": 120,
+  "score_direction": "max",
+  "score_scale": 1.0,
+  "workers": 3,
+  "rounds_k1": 3,
+  "replay_rounds_k2": 6,
+  "revisions_m": 2,
+  "grid": {"hard_max_branch_count": 6, "hard_max_refine_count": 6},
+  "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet", "max_turns": 30},
+  "jev": {"enabled": true, "features": {"judge": {"rubric": "rubric.json"}}}
+}
