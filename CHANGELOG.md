@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — 2026-09-21 (improvements discovered by the system's own self-run)
+- `grid.cold_start_margin` (1): cold-start grid has W+1 roots so iteration-1 dreaming can discriminate
+  policies; replay reports `had_selection_pressure`; `selection.json.contention` marks evidence-free ties.
+- `branch_failed_hard` no longer counts unevaluated/repairable/saturation observations as hard failures.
+- Jev variant: confidence-weighted judge composite (`confidence_floor`), diagnosis `min_rounds` gate,
+  Jev cost ledger (`jev_call` events + report table), triage provenance (`harness_fail_class`).
+- docs/SELF-RUN-2026-09-21.md with the twelve proposals; EXPANSIONS E19–E22.
+
 ## 1.2.0 — 2026-09-21
 - New variant plugin `dream-rsi-jev` (TypeSafe System One / Jev): six features as recorded observations
   and feedback; mock client when no key; `dreamrsi-jev` CLI; rubric-judge evaluator; 11 tests.

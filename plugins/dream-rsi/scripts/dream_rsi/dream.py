@@ -68,6 +68,7 @@ def evaluate_version(task: Task, t: int, m, source: str, label: str, bump=None, 
             bump("replay_reveals", int(r.get("revealed_n") or 0))
         atomic_write_json(os.path.join(vdir, "replay", os.path.basename(wd) + ".json"), r)
         pw = {"world": os.path.basename(wd), "status": r["status"], "V": r["V"], "best": r.get("best"),
+              "had_selection_pressure": r.get("had_selection_pressure"), "pressure_rounds": r.get("pressure_rounds"),
               "world_best": tree.best(), "revealed": r.get("revealed_n"), "rounds": r.get("rounds"),
               "world_size": len(tree), "stop_reason": r.get("stop_reason"), "reason": r.get("reason"),
               "batches": r.get("batches", [])}
@@ -146,12 +147,13 @@ def render_feedback(task: Task, t: int, m, source: str, result: dict, vdir: str 
         p = result["pareto"]
         lines += [f"Beta sweep: pareto.auc={_fmt(p['auc'])}, parallel_penalty={_fmt(p['parallel_penalty'])}, "
                   f"pareto.reward={_fmt(p['reward'])} (lambda={task['pareto_lambda']}).", ""]
-    lines += ["## Per-world outcome", "", "| world | V | best found | world best | probes/size | rounds | stop | batches |",
-              "|---|---|---|---|---|---|---|---|"]
+    lines += ["## Per-world outcome", "", "| world | V | best found | world best | probes/size | rounds | stop | batches | selection pressure |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for pw in result.get("per_world", []):
         lines.append(f"| {pw['world']} | {_fmt(pw['V'])} | {_fmt(pw['best'])} | {_fmt(pw['world_best'])} | "
                      f"{pw.get('revealed')}/{pw.get('world_size')} | {pw.get('rounds')} | {pw.get('stop_reason') or pw.get('reason')} | "
-                     f"{' → '.join(str(len(b)) for b in pw.get('batches', []))} |")
+                     f"{' → '.join(str(len(b)) for b in pw.get('batches', []))} | "
+                     f"{'yes (' + str(pw.get('pressure_rounds')) + ' rounds)' if pw.get('had_selection_pressure') else 'none: every batch was forced'} |")
     lines.append("")
     if result.get("sweep"):
         lines += ["## Beta sweep (default-config replay uses the module's baked-in beta)", "",
@@ -363,8 +365,17 @@ def select(task: Task, t: int, log=None) -> dict:
     atomic_write_json(os.path.join(task.policies_dir(), "current.json"),
                       {"label": label, "iteration": t, "version": f"v{winner_m}", "metric": metric,
                        "value": winner_val, "selected_at": now_iso()})
+    # contention summary (self-discovered, iter2 b00a00): a tie with no selection pressure is evidence-free
+    v0_score = read_json(os.path.join(version_dir(task, t, 0), "score.json")) or {}
+    pw = v0_score.get("per_world", [])
+    n_pressure = sum(1 for w in pw if w.get("had_selection_pressure"))
+    contention = {"worlds": len(pw), "worlds_with_selection_pressure": n_pressure,
+                  "evidence_free_tie": (winner_m == 0 and n_pressure == 0 and len(scored) > 1)}
+    if contention["evidence_free_tie"]:
+        contention["retest_recommended"] = [f"v{m}" for m, _ in scored if m != 0]
+        note += " [no selection pressure in any world: tie is evidence-free; candidates recorded for retest]"
     sel = {"iteration": t, "metric": metric, "winner": f"v{winner_m}", "value": winner_val, "note": note,
-           "versions": ds["versions"], "selected_at": now_iso()}
+           "contention": contention, "versions": ds["versions"], "selected_at": now_iso()}
     atomic_write_json(os.path.join(task.dream_dir(t), "selection.json"), sel)
     ds["status"] = "selected"
     atomic_write_json(dream_state_path(task, t), ds)

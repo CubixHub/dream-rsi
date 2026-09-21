@@ -44,21 +44,38 @@ class JevClient:
     """Real client. ``ask`` returns the ``answers`` map. Retries 429/529 with backoff."""
 
     def __init__(self, key: str, model: str = DEFAULT_MODEL, url: str = DEFAULT_URL, timeout: float = 30.0,
-                 cache_dir: str | None = None, retries: int = 4):
+                 cache_dir: str | None = None, retries: int = 4, log_path: str | None = None):
         self.key, self.model, self.url, self.timeout, self.cache_dir, self.retries = key, model, url, timeout, cache_dir, retries
+        self.log_path = log_path
         self.is_mock = False
         self.calls = 0
         self.cache_hits = 0
 
-    def ask(self, state, questions: dict) -> dict:
+    def _ledger(self, feature: str, n_questions: int, cache_hit: bool, latency_ms: float, usage: dict | None, error: str | None = None):
+        """Self-discovered (iter2 b02a00): the evaluator's own cost was invisible. One event per call in log.jsonl."""
+        if not self.log_path:
+            return
+        try:
+            from dream_rsi.state import log_event
+            log_event(self.log_path, "jev_call", feature=feature, model=self.model, questions=n_questions,
+                      cache_hit=cache_hit, latency_ms=round(latency_ms, 1),
+                      input_tokens=(usage or {}).get("input_tokens"), output_tokens=(usage or {}).get("output_tokens"),
+                      error=error)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def ask(self, state, questions: dict, feature: str = "unlabeled") -> dict:
         body = {"state": _norm_state(state), "model": self.model, "questions": questions}
         raw = json.dumps(body, sort_keys=True, default=str)
         h = hashlib.sha256(raw.encode()).hexdigest()[:24]
         cpath = os.path.join(self.cache_dir, f"{h}.json") if self.cache_dir else None
+        t0 = time.time()
         if cpath and os.path.isfile(cpath):
             with open(cpath, "r", encoding="utf-8") as f:
                 self.cache_hits += 1
-                return json.load(f)["answers"]
+                rec = json.load(f)
+            self._ledger(feature, len(questions), True, (time.time() - t0) * 1000, rec.get("usage"))
+            return rec["answers"]
         delay = 1.0
         last = None
         for attempt in range(self.retries + 1):
@@ -73,6 +90,7 @@ class JevClient:
                     with open(cpath, "w", encoding="utf-8") as f:
                         json.dump({"request": body, "answers": resp.get("answers", {}), "model": resp.get("model"),
                                    "usage": resp.get("usage"), "t": time.time()}, f)
+                self._ledger(feature, len(questions), False, (time.time() - t0) * 1000, resp.get("usage"))
                 return resp.get("answers", {})
             except urllib.error.HTTPError as e:
                 last = f"HTTP {e.code}: {e.read().decode(errors='replace')[:300]}"
@@ -80,6 +98,7 @@ class JevClient:
                     time.sleep(delay)
                     delay *= 2
                     continue
+                self._ledger(feature, len(questions), False, (time.time() - t0) * 1000, None, last)
                 raise JevError(last)
             except Exception as e:  # noqa: BLE001
                 last = f"{type(e).__name__}: {e}"
@@ -108,7 +127,7 @@ class MockJevClient:
         h = int(hashlib.sha256(seed.encode()).hexdigest()[:12], 16)
         return (h % 10000) / 10000.0
 
-    def ask(self, state, questions: dict) -> dict:
+    def ask(self, state, questions: dict, feature: str = "unlabeled") -> dict:
         self.calls += 1
         s = json.dumps(_norm_state(state), sort_keys=True, default=str)
         out = {}
@@ -163,7 +182,8 @@ def get_client(task=None, cfg: dict | None = None):
     if task is not None and cfg.get("cache", True):
         cache_dir = task.path("jev-cache")
     return JevClient(key, model=cfg.get("model", DEFAULT_MODEL), url=cfg.get("url", DEFAULT_URL),
-                     timeout=float(cfg.get("timeout_sec", 30)), cache_dir=cache_dir)
+                     timeout=float(cfg.get("timeout_sec", 30)), cache_dir=cache_dir,
+                     log_path=(task.log_file() if task is not None else None))
 
 
 # ---- helpers shared by features ------------------------------------------------------------------

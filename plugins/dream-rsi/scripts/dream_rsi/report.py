@@ -42,6 +42,30 @@ def brief(task: Task, st: State) -> str:
     return " ".join(parts)
 
 
+def _jev_cost(task: Task) -> dict:
+    """Aggregate `jev_call` events from log.jsonl (written by the dream-rsi-jev variant; absent otherwise)."""
+    import json as _json
+    agg: dict = {}
+    try:
+        with open(task.log_file(), "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = _json.loads(line)
+                except _json.JSONDecodeError:
+                    continue
+                if e.get("event") != "jev_call":
+                    continue
+                a = agg.setdefault(e.get("feature", "unlabeled"), {"calls": 0, "cache_hits": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0.0})
+                a["calls"] += 1
+                a["cache_hits"] += 1 if e.get("cache_hit") else 0
+                a["input_tokens"] += int(e.get("input_tokens") or 0)
+                a["output_tokens"] += int(e.get("output_tokens") or 0)
+                a["latency_ms"] += float(e.get("latency_ms") or 0)
+    except OSError:
+        pass
+    return agg
+
+
 def report_markdown(task: Task, st: State) -> str:
     lines = [f"# Dream-RSI report — {task['name']}", "",
              f"Iterations completed: {st['completed_iterations']} / target {st['target_iterations']} · phase: {st['phase']}", ""]
@@ -51,6 +75,13 @@ def report_markdown(task: Task, st: State) -> str:
               f"- policy-development agent calls: **{cost.get('developer_calls', 0)}**",
               f"- replay cells (policy × world × beta): {cost.get('replay_cells', 0)}, revealing {cost.get('replay_reveals', 0)} recorded nodes (zero agent calls)",
               ""]
+    jev = _jev_cost(task)
+    if jev:
+        lines += ["## Evaluator (Jev) cost", "", "| feature | calls | cache hits | input tokens | output tokens | mean latency ms |",
+                  "|---|---|---|---|---|---|"]
+        for feat, a in sorted(jev.items()):
+            lines.append(f"| {feat} | {a['calls']} | {a['cache_hits']} | {a['input_tokens']} | {a['output_tokens']} | {a['latency_ms'] / max(1, a['calls']):.0f} |")
+        lines.append("")
     lines += ["## Iterations", "", "| iter | policy | grid planned → effective | probes | rounds | best | baseline | agent calls | stop |",
               "|---|---|---|---|---|---|---|---|---|"]
     for wd in list_frozen_worlds(task):

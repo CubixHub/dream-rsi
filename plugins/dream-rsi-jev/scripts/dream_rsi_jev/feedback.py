@@ -6,7 +6,7 @@ import os
 
 from dream_rsi.tree import read_json
 from .client import get_client, noul, JevError
-from .config import jev_config, enabled
+from .config import jev_config, enabled, feature
 
 DIAGNOSES = {
     "serial_batches": "Did the policy often open only one cell per round while several promising legal candidates were available (serial probing instead of batching)?",
@@ -43,10 +43,15 @@ def feedback(task, t: int, m, result: dict, vdir: str) -> str | None:
         if world.get("status") != "ok":
             continue
         wname = os.path.basename(wj)[:-5]
+        min_rounds = int(feature(task, "diagnosis").get("min_rounds", 2))
+        n_rounds = len(world.get("trail", []))
+        if n_rounds < min_rounds:
+            rows.append((wname, {"skipped": f"{n_rounds} round(s) < min_rounds={min_rounds}: the diagnoses need a multi-round trajectory"}))
+            continue
         tree = read_json(os.path.join(task.runs_dir(), wname, "tree.json"))
         state = _trajectory_state(world, tree, task.workers)
         try:
-            ans = client.ask(state, {k: noul(v) for k, v in DIAGNOSES.items()})
+            ans = client.ask(state, {k: noul(v) for k, v in DIAGNOSES.items()}, feature="diagnosis")
         except JevError as e:
             rows.append((wname, {"error": str(e)}))
             continue
@@ -58,6 +63,8 @@ def feedback(task, t: int, m, result: dict, vdir: str) -> str | None:
     for wname, d in rows:
         if "error" in d:
             lines.append(f"| {wname} | (jev error: {d['error']}) |")
+        elif "skipped" in d:
+            lines.append(f"| {wname} | (skipped: {d['skipped']}) |")
         else:
             lines.append(f"| {wname} | " + " | ".join(f"{d[k]:.2f}" for k in DIAGNOSES) + " |")
     lines += ["", "Treat p ≥ 0.6 as a likely defect of the decision rule to fix in the next version; p ≤ 0.3 as absent.",

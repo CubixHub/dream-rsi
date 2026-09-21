@@ -56,20 +56,25 @@ def judge(task: Task, node_dir: str, rubric_path: str | None = None) -> dict:
     if gate:
         questions["__gate__"] = noul(gate["instructions"])
     client = get_client(task, jev_config(task))
-    answers = client.ask(state, questions)
+    answers = client.ask(state, questions, feature="judge")
     dims = {}
-    total_w = 0.0
-    acc = 0.0
+    total_w = acc = 0.0            # confidence-weighted (canonical score)
+    total_w0 = acc0 = 0.0          # plain weighted mean (diagnostic)
+    floor = float(feature(task, "judge").get("confidence_floor", 0.35))
     for d in rubric["dimensions"]:
         a = answers[d["id"]]
         u = expected_unit(a)
         w = float(d.get("weight", 1.0))
+        conf = float(a.get("confidence") or 0.0)
+        w_eff = w * (floor + (1.0 - floor) * conf)
         dims[d["id"]] = {"score": a.get("score"), "unit": u, "confidence": a.get("confidence"),
-                         "probabilities": a.get("probabilities"), "weight": w}
-        acc += w * (u or 0.0)
-        total_w += w
+                         "probabilities": a.get("probabilities"), "weight": w, "effective_weight": round(w_eff, 4)}
+        acc += w_eff * (u or 0.0); total_w += w_eff
+        acc0 += w * (u or 0.0); total_w0 += w
     composite = acc / total_w if total_w else 0.0
-    out["metrics"] = {"jev": {"judge": {"dimensions": dims, "model": client.model, "mock": client.is_mock}}}
+    out["metrics"] = {"jev": {"judge": {"dimensions": dims, "model": client.model, "mock": client.is_mock,
+                                        "confidence_floor": floor,
+                                        "composite_unweighted": round(acc0 / total_w0, 6) if total_w0 else 0.0}}}
     if gate:
         gp = answers["__gate__"]["noul"]
         out["metrics"]["jev"]["judge"]["gate_p"] = gp

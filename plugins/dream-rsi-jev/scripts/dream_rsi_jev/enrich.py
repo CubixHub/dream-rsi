@@ -44,12 +44,13 @@ def failure_triage(task, node_dir: str, verdict: dict, ctx: dict) -> dict | None
     answers = client.ask(state, {
         "fail_class": choice("Which kind of failure does `error` (with `stderr_tail`) describe?", FAIL_CHOICES),
         "repairable": noul("Could a careful edit of the candidate artifact itself fix this failure, without changing the environment or the task?"),
-    })
+    }, feature="failure_triage")
     fc = answers["fail_class"]
     rep = answers["repairable"]["noul"]
     out = {"metrics": {"jev": {**(verdict.get("metrics", {}).get("jev") or {}),
                                "failure": {"fail_class": fc["choice"], "confidence": fc.get("confidence"),
                                            "probabilities": fc.get("probabilities"), "repairable_p": rep,
+                                           "harness_fail_class": verdict.get("fail_class"),   # provenance (iter2 b02a01)
                                            "model": client.model}}},
            "tags": [f"jev:repairable" if rep >= 0.5 else "jev:hard"]}
     if f.get("override_fail_class", True) and (fc.get("confidence") or 0) >= float(f.get("min_confidence", 0.6)):
