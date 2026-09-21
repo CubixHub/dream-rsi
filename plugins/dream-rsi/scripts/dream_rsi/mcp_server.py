@@ -28,6 +28,8 @@ def _root_args(a: dict) -> tuple[list[str], str | None]:
         root = os.path.join(a["project_dir"], RUN_DIRNAME)
     if not root:
         root = find_run_dir(os.getcwd())
+    if root and not os.path.isfile(os.path.join(root, "task.json")):
+        return [], None
     return (["--root", root] if root else []), root
 
 
@@ -39,7 +41,7 @@ def _run(args: list[str], root_args: list[str], timeout: float = 600) -> str:
         return f"error: `{' '.join(args)}` timed out after {timeout}s"
     out = (p.stdout or "")
     if p.returncode != 0:
-        out += f"\n[exit {p.returncode}] " + (p.stderr or "")[-2000:]
+        out = f"error: `dreamrsi {' '.join(args)}` failed (exit {p.returncode}): " + (p.stderr or "")[-2000:].strip() + ("\n" + out if out.strip() else "")
     return out.strip() or "(no output)"
 
 

@@ -57,4 +57,4 @@ Legend: [ ] todo · [~] in progress · [x] done · owner in parentheses.
 - [x] Real worker loops: dsh complete (1 iteration); kimi and codex ran discovery + developer stages (see run logs in `~/dream-rsi-worker-*`)
 - [ ] kimi-cli live validation blocked: API key expired (`kimi-cli login` needed); config installed
 - [x] Codex gotcha: MCP calls need `default_tools_approval_mode = "auto"` AND a full-access sandbox (Codex auto-rejects under `approval_policy=never` otherwise)
-- [ ] tests for workers/mcp/installer/honcho (agent: dream-tester-2)
+- [x] tests for workers/mcp/installer/honcho — suite now 172 tests; MCP isError bug found by tests and fixed
