@@ -1,8 +1,24 @@
 # Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI and DSH
 
-Runs the **Dream-RSI** loop — *Recursive Self-Improvement through Evolving Worlds* (Zheng et al.,
-Google · Google DeepMind · UMD · UVA, Sep 2026, [arXiv:2609.14858](https://arxiv.org/abs/2609.14858),
-[dream-rsi.com](https://www.dream-rsi.com)) — natively inside the coding agent you already use:
+**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.3.0 (main plugin) · 0.3.0 (Jev variant) · MIT
+
+An independent, native implementation of **Dream-RSI: Recursive Self-Improvement through Evolving Worlds**
+— the September 2026 paper from Google DeepMind, Google, the University of Maryland and the University
+of Virginia (Tong Zheng, Xidong Wu, Zheng Zhang, Zhankui He, Chaoyi Zhang, Benjamin Coleman, Ruoqiao Wei,
+Di Bai, Haolin Liu, Rui Liu, Xue Wang, Yue Zhuan, Wang-Cheng Kang, Renkai Xiang, Heng Huang, Xinwu Cheng,
+Yunsong Guo). The paper's insight: a coding agent's accumulated discovery history is a **replay
+simulator**, so the exploration policy can be improved by "dreaming" offline at zero agent cost and
+redeployed online, while the underlying coding agent is never changed.
+
+| Reference | Link |
+|---|---|
+| Paper (arXiv 2609.14858, cs.CL, 14 Sep 2026) | [abstract](https://arxiv.org/abs/2609.14858) · [PDF](https://arxiv.org/pdf/2609.14858) · [HTML](https://arxiv.org/html/2609.14858) · [local copy](docs/Dream-RSI.pdf) |
+| Project site | [dream-rsi.com](https://www.dream-rsi.com) |
+| Authors' code | [github.com/zhengkid/Dream-RSI](https://github.com/zhengkid/Dream-RSI) (announced in the paper; unreleased when this implementation was written) |
+| This implementation's design notes | [docs/DESIGN.md](docs/DESIGN.md) · [docs/SPEC.md](docs/SPEC.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| The system run on itself | [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md) |
+
+The loop runs natively inside the coding agent you already use:
 
 | Harness | Install | Start |
 |---|---|---|
@@ -197,6 +213,21 @@ cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (moc
 
 ## Credits
 
-Method and prompts: Zheng et al. (2026). Independent implementation; the authors' code is unreleased at
-the time of writing. Related independent implementations consulted: `Harkit2004/dream-rsi-skill`,
-`xxxxkkkqq/dream-loop`. MIT license.
+Method, Equation 1 and the App. B prompts: Zheng et al., *Dream-RSI: Recursive Self-Improvement through
+Evolving Worlds*, arXiv:2609.14858 (Google DeepMind · Google · UMD · UVA, 2026) —
+[arxiv.org/abs/2609.14858](https://arxiv.org/abs/2609.14858), [dream-rsi.com](https://www.dream-rsi.com),
+authors' repository [github.com/zhengkid/Dream-RSI](https://github.com/zhengkid/Dream-RSI). This is an
+independent implementation, not affiliated with the authors; their code was unreleased at the time of
+writing. Related independent implementations consulted: `Harkit2004/dream-rsi-skill`,
+`xxxxkkkqq/dream-loop`. The Jev variant uses the TypeSafe System One API. MIT license.
+
+```
+@article{zheng2026dreamrsi,
+  title   = {Dream-RSI: Recursive Self-Improvement through Evolving Worlds},
+  author  = {Zheng, Tong and Wu, Xidong and Zhang, Zheng and He, Zhankui and Zhang, Chaoyi and Coleman, Benjamin
+             and Wei, Ruoqiao and Bai, Di and Liu, Haolin and Liu, Rui and Wang, Xue and Zhuan, Yue
+             and Kang, Wang-Cheng and Xiang, Renkai and Huang, Heng and Cheng, Xinwu and Guo, Yunsong},
+  journal = {arXiv preprint arXiv:2609.14858},
+  year    = {2026}
+}
+```
