@@ -12,6 +12,9 @@ Protocol: loop { r = dreamrsi_step (or `dreamrsi step`) ;
     dreamrsi_step again (r.waiting=true means some cells lack AGENT_DONE: re-dispatch only those);
   spawn_developer → dispatch one `dream-rsi-policy-developer` sub-agent per output file with "Follow
     <prompt_file>; write the module to exactly <output_file>"; then dreamrsi_step;
+  evaluating → a detached evaluator is scoring finished attempts (done/total shown): wait retry_after_sec
+    (shell `sleep 30`) and call dreamrsi_step again; never re-run evaluations or re-dispatch agents;
+  busy → another step holds the run lock: wait 5 s and call again;
   done → dreamrsi_report; summarize (best vs baseline, selected versions and replay scores, cost split). }
 If there is no run yet, call dreamrsi_init (from_example "toy-task" for a demo, worker "kimi") and explain the
 three files the user must provide for a real task (problem.md, evaluator, baseline). Alternative when you cannot

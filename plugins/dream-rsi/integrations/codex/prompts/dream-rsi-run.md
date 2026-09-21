@@ -18,6 +18,9 @@ Protocol (repeat until action is `done`):
    from its `prompt_file`). If you instead perform attempts yourself, do exactly what each `prompt_file` says,
    one attempt at a time, writing only `proposal.md`, the artifact and `AGENT_DONE` in that cell's `node_dir`,
    then call `dreamrsi_step` again.
+2b. `evaluating`: a detached evaluator is scoring finished attempts (`done/total` in the result). Wait
+   `retry_after_sec` (shell `sleep 30`), then call `dreamrsi_step` again. Never re-run evaluations or
+   re-spawn agents while this is shown. `busy`: another step is advancing the run; wait 5 s and retry.
 3. `spawn_developer`: follow `prompt_file` and write the complete policy module to `output_files[0]`
    (or let the background loop do it), then `dreamrsi_step`.
 4. `done`: call `dreamrsi_report` and summarize: best score vs baseline per iteration, which policy versions

@@ -174,6 +174,13 @@ phase: idle → explore(iter t: round loop) → dream(iter t: v0..vM-1) → sele
  "current_version":"v1","started_at":…,"updated_at":…,"last_error":null}
 ```
 `dreamrsi step` is idempotent: it re-derives the next action from files, never from memory.
+Non-dry steps hold `.dream-rsi/LOCK` (O_EXCL, pid-liveness + TTL); a concurrent step returns
+`{"action":"busy"}`. Evaluation of finished attempts is parallel (`eval_parallelism`, default W) and
+idempotent (a cell with a current `eval/score.json` for the same artifact hash is not re-evaluated).
+With `--async` (the MCP default) a step that needs evaluation starts a detached
+`dreamrsi evaluate --pending --worker-mode` process (`runs/iter_t/evaluating.lock`, `eval_progress.json`,
+`eval_worker.log`) and returns `{"action":"evaluating","done":k,"total":n,"retry_after_sec":30}`; later
+steps report progress until the evaluator exits, then record the round.
 
 ## S10. Loop marker & hooks
 
@@ -191,7 +198,8 @@ phase: idle → explore(iter t: round loop) → dream(iter t: v0..vM-1) → sele
 
 ```
 dreamrsi init  [--name N] [--eval-program F] [--evaluate CMD] [--workers W] [--rounds K1] [--revisions M] [--from-example toy]
-dreamrsi step  [--dry] [--format json|prompt]      # advance deterministic work; emit next LLM action
+dreamrsi step  [--dry] [--async] [--force] [--format json|prompt]   # advance; emit next LLM action (--async never blocks on evaluation)
+dreamrsi evaluate [cells...] [--pending] [--parallelism N] [--detach]  # parallel, idempotent evaluation of finished attempts
 dreamrsi run   --iterations N --engine headless|mock [--model M]   # full loop without Claude session (headless/mock engines)
 dreamrsi explore next-batch | record <cell> | evaluate [--all] | finalize
 dreamrsi dream  start | accept <version> [--candidate FILE] | select

@@ -43,7 +43,7 @@ class TestBasicProtocol(unittest.TestCase):
         [resp] = rpc([{"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}}])
         self.assertEqual(resp["result"], {})
 
-    def test_tools_list_contains_nine_tools(self):
+    def test_tools_list_contains_ten_tools(self):
         [resp] = rpc([{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}])
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
@@ -51,7 +51,7 @@ class TestBasicProtocol(unittest.TestCase):
                    "dreamrsi_report", "dreamrsi_replay", "dreamrsi_loop", "dreamrsi_run_start",
                    "dreamrsi_run_status"}
         self.assertEqual(names, expected)
-        self.assertEqual(len(tools), 9)
+        self.assertEqual(len(tools), 10)
 
     def test_unknown_method_returns_dash_32601(self):
         [resp] = rpc([{"jsonrpc": "2.0", "id": 4, "method": "bogus/method"}])

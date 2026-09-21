@@ -41,7 +41,9 @@ The worker's cwd is the **project dir** (not the attempt dir) so per-directory m
 Stdio JSON-RPC (MCP 2025-03-26 subset: `initialize`, `ping`, `tools/list`, `tools/call`). Tools:
 `dreamrsi_init`, `dreamrsi_step`, `dreamrsi_status`, `dreamrsi_report`, `dreamrsi_replay`,
 `dreamrsi_loop`, `dreamrsi_run_start` (background loop with a worker), `dreamrsi_run_status`,
-`dreamrsi_protocol` (returns the operator protocol). Every tool takes an optional `root`
+`dreamrsi_protocol` (returns the operator protocol), `dreamrsi_evaluate` (parallel/idempotent evaluation,
+optionally detached). `dreamrsi_step` is asynchronous by default (`block: false`): it never waits on a
+slow evaluator and instead returns `evaluating` with progress, so MCP client timeouts cannot strand a run. Every tool takes an optional `root`
 (`.dream-rsi` path) or `project_dir`; default = discovery from the server's cwd or `DREAMRSI_ROOT`.
 
 ## Honcho (optional, off by default)

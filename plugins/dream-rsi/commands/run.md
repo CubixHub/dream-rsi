@@ -34,7 +34,7 @@ action. `/dream-rsi:cancel` disarms it.
 ## 2. The operator protocol (repeat until `done`)
 
 ```
-r = dreamrsi step            # JSON: {"action": ..., ...}
+r = dreamrsi step --async    # JSON: {"action": ..., ...}; --async never blocks on slow evaluators
 ```
 
 * **`spawn_discovery`** — `r.cells` lists attempt workspaces. For EVERY cell, in ONE message, spawn
@@ -53,6 +53,14 @@ r = dreamrsi step            # JSON: {"action": ..., ...}
   run_in_background=true, name="dream-dev-<version>", prompt=<contents of r.prompt_file> + "\n\nWrite the
   complete module to exactly: <output_file>")`, one per `r.output_files` entry, all in one message. Wait,
   then `dreamrsi step`.
+* **`evaluating`** — finished attempts are being scored by a detached evaluator (slow evaluators such as
+  LLM judges can take minutes per cell; `dreamrsi step` never blocks on them when called with `--async`,
+  and a plain `dreamrsi step` while one is running just reports progress). Wait `retry_after_sec`
+  (`sleep 30` in Bash, or a background `until` loop), then `dreamrsi step` again. Never re-spawn agents
+  or run evaluations yourself while this is shown. Optional speed-up: after each agent returns you may
+  run `dreamrsi evaluate <cell>` so scoring overlaps with the other agents.
+* **`busy`** — another `dreamrsi step` is advancing the run (e.g. a hook or a second harness). Wait 5 s
+  and call again.
 * **`done`** — run `dreamrsi report`, summarize for the user (iterations, best score vs baseline,
   selected policy versions and their replay scores, cost split), then `dreamrsi loop stop`.
 * Any other action (`finalize`, `dream`, `accept`, `select`) only appears with `--dry`; a normal

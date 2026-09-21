@@ -35,7 +35,8 @@ All three must hold: (1) search over programs/configs scored by an **automatic e
 - New task: `/dream-rsi:init` (or `--from-example toy-task`), fill `problem.md`, evaluator, baseline.
 - Run: `/dream-rsi:run --iterations N`. The CLI `dreamrsi step` returns exactly one LLM action
   (`spawn_discovery` cells → spawn ALL as background subagents in one message; `spawn_developer`;
-  `done`). The plugin's Stop hook keeps the loop going until `done` or `/dream-rsi:cancel`.
+  `evaluating` → wait and step again, a detached evaluator is scoring; `busy` → wait 5 s; `done`).
+  Evaluation is parallel (`eval_parallelism`, default W) and idempotent (`dreamrsi evaluate <cell>`). The plugin's Stop hook keeps the loop going until `done` or `/dream-rsi:cancel`.
 - Offline/CI: `dreamrsi run --engine mock|headless --iterations N`; `dreamrsi selftest`.
 - Inspect: `dreamrsi status --brief`, `dreamrsi report`, `dreamrsi replay --policy F --world runs/iter_0001`.
 
