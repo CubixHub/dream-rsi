@@ -1,6 +1,6 @@
 # Dream-RSI + Jev — the TypeSafe System One variant (`plugins/dream-rsi-jev`)
 
-Status: v0.1.0 (2026-09-21), built and validated in mock mode; live-model validation pending an API key.
+Status: v0.1.0 (2026-09-21), built and validated in mock mode and live against `jev-latest` (see "Live validation").
 The main loop (`plugins/dream-rsi`) is unchanged in semantics; it gained only neutral, empty-by-default
 extension points (`scripts/dream_rsi/ext.py`).
 
@@ -91,6 +91,14 @@ plugins/dream-rsi-jev/
   **screening budget** (`max_skip_fraction` 0.5, `min_evaluated` 1).
 - Candidate screen on the mock policy library flagged `nondeterministic=0.59` (warn only).
 - 14 cached requests; no extension warnings.
+- **Live end-to-end with real discovery agents** (judge task, W=2, K1=1, M=2, Claude Sonnet subagents):
+  two design notes scored 0.908 and 0.906 against the baseline's 0.242; per-dimension verdicts matched a
+  human reading (idempotency 3.00, failure_modes ~3, operability 2.00 = metrics+alerts+runbook without a
+  rollout plan, concision ~1.9); speculative screening rated both 0.98 to beat the parent; novelty 0.41–0.44
+  (distinct from baseline, overlapping each other, not duplicates); the developer's v1 used the Jev
+  observations (`p_beats_parent`, `novelty_p`, `mechanism`, `repairable_p`) in its portfolio rule, passed
+  the candidate screen with no concerns ≥ 0.5, and tied v0 on this two-node world (incumbent retained).
+  9 cached System One requests for the whole iteration; no warnings. Run dir: `~/dream-rsi-jev-demo`.
 
 ## Open questions for the live model
 
