@@ -1,0 +1,21 @@
+{
+  "artifact": "solution.md",
+  "state": {"problem": "problem.md"},
+  "max_chars": 12000,
+  "gate": {"id": "on_topic", "instructions": "Is `artifact` a design note about a retry policy for a payment webhook consumer (as opposed to unrelated or empty content)?", "min_p": 0.5},
+  "dimensions": [
+    {"id": "idempotency", "weight": 3,
+     "instructions": "How well does `artifact` guarantee that a payment is never applied twice, given `problem`?",
+     "levels": ["no idempotency mechanism or a wrong one", "mentions idempotency keys but leaves a double-apply window (e.g. check-then-act without atomicity)",
+                "atomic dedup (unique key / conditional write) with the retry path covered", "atomic dedup plus explicit handling of partial failures and replays after crashes"]},
+    {"id": "failure_modes", "weight": 2,
+     "instructions": "How completely does `artifact` cover failure modes of a flaky upstream and the consumer itself?",
+     "levels": ["none or one generic case", "timeouts and 5xx only", "timeouts, 5xx, duplicates, out-of-order delivery, poison messages", "all of the previous plus backoff/jitter limits and dead-lettering with replay"]},
+    {"id": "operability", "weight": 2,
+     "instructions": "How clearly does `artifact` make the system observable and operable in production?",
+     "levels": ["no metrics or alerts", "some metrics named, no alerting or runbook", "metrics, alert thresholds and a short runbook", "metrics, alerts, runbook and a rollout/rollback plan"]},
+    {"id": "concision", "weight": 1,
+     "instructions": "How concise and well-structured is `artifact` for a reviewer?",
+     "levels": ["rambling or far outside 300–900 words", "readable but padded or missing structure", "tight, structured, within length"]}
+  ]
+}

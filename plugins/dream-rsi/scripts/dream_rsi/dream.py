@@ -175,6 +175,10 @@ def render_feedback(task: Task, t: int, m, source: str, result: dict, vdir: str 
         if not r.get("trail"):
             lines.append(f"- (no rounds; status={r.get('status')} {r.get('reason') or ''})")
         lines.append("")
+    from . import ext
+    for spec, res, err in ext.call(task, "feedback", t, m, result, vdir):
+        if isinstance(res, str) and res.strip():
+            lines += [res.rstrip(), ""]
     lines += ["## Source of this version", "", "```python", source.rstrip(), "```", ""]
     return "\n".join(lines)
 
@@ -260,11 +264,33 @@ def accept_revision(task: Task, t: int, m: int, bump=None, log=None) -> dict:
         with open(p, "r", encoding="utf-8") as f:
             src = f.read()
         label = f"developer m={m}" + (f" candidate {i + 1}" if len(files) > 1 else "")
+        from . import ext
+        screen_notes, screen_reject = [], False
+        for spec, sres, err in ext.call(task, "candidate_screeners", t, m, src):
+            if isinstance(sres, dict):
+                screen_notes += list(sres.get("notes") or [])
+                screen_reject = screen_reject or bool(sres.get("reject"))
+        if screen_reject:
+            vdir = version_dir(task, t, m) if len(files) == 1 else os.path.join(version_dir(task, t, m), f"candidate_{i + 1}")
+            os.makedirs(vdir, exist_ok=True)
+            with open(os.path.join(vdir, "policy.py"), "w", encoding="utf-8") as f:
+                f.write(src)
+            res = {"version": f"v{m}", "label": label, "iteration": t, "evaluated_at": now_iso(), "V": None,
+                   "per_world": [], "disqualified": "candidate screener: " + "; ".join(screen_notes), "sweep": {},
+                   "pareto": None, "worlds": 0}
+            atomic_write_json(os.path.join(vdir, "score.json"), res)
+            if best is None or _better(res, best[1], task):
+                best = (p, res, src)
+            ds.setdefault("rejected", []).append({"file": p, "reason": res["disqualified"], "version": f"v{m}"})
+            continue
         if len(files) > 1:
             cdir = os.path.join(version_dir(task, t, m), f"candidate_{i + 1}")
             res = evaluate_version(task, t, m, src, label, bump, vdir=cdir)
         else:
             res = evaluate_version(task, t, m, src, label, bump)
+        if screen_notes:
+            res["screen_notes"] = screen_notes
+            atomic_write_json(os.path.join(version_dir(task, t, m) if len(files) == 1 else os.path.join(version_dir(task, t, m), f"candidate_{i + 1}"), "score.json"), res)
         if res.get("disqualified"):
             ds.setdefault("rejected", []).append({"file": p, "reason": res["disqualified"], "version": f"v{m}"})
         if best is None or _better(res, best[1], task):

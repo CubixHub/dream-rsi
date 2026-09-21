@@ -121,6 +121,16 @@ MCP server `bin/dreamrsi-mcp` (stdio) tools: `dreamrsi_init`, `dreamrsi_step`, `
 `dreamrsi_report`, `dreamrsi_replay`, `dreamrsi_loop`, `dreamrsi_run_start`, `dreamrsi_run_status`,
 `dreamrsi_protocol`. All accept `project_dir` (or `root` = the `.dream-rsi` path).
 
+## Variant: Dream-RSI + Jev (TypeSafe System One)
+
+`plugins/dream-rsi-jev` adds typed judgments as recorded observations without changing the main loop:
+failure triage, novelty/mechanism tags, a rubric judge evaluator, replay-trajectory diagnosis for the
+policy developer, candidate-policy pre-screening, and (default on, toggle) speculative pre-evaluation
+screening. Install `claude plugin install dream-rsi-jev@dream-rsi`, then on any run:
+`dreamrsi-jev init` (or `--from-example jev-judge-task`), `dreamrsi-jev toggle screening off`,
+`dreamrsi-jev doctor`. Without `TYPESAFE_API_KEY` it runs in deterministic mock mode. See
+[docs/VARIANT-JEV.md](docs/VARIANT-JEV.md).
+
 ## Honcho (optional)
 
 Off by default. With `memory.honcho.enabled: true` (or `DREAMRSI_HONCHO=1`) the loop posts one message per

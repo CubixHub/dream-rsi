@@ -18,7 +18,7 @@ from .config import find_run_dir, RUN_DIRNAME
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DREAMRSI = os.path.join(PLUGIN_ROOT, "bin", "dreamrsi")
 PROTOCOL_FILE = os.path.join(PLUGIN_ROOT, "skills", "dream-rsi", "references", "operator-protocol.md")
-SERVER_INFO = {"name": "dream-rsi", "version": "1.1.1"}
+SERVER_INFO = {"name": "dream-rsi", "version": "1.2.0"}
 _JOBS: dict[str, dict] = {}
 
 

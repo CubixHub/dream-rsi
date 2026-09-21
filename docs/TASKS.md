@@ -49,6 +49,12 @@ Legend: [ ] todo · [~] in progress · [x] done · owner in parentheses.
 - Headless engine run (`claude -p` sonnet workers, W=2, K1=2, M=2, 1 iteration): completed in 19 min; 4 discovery calls (~$0.65 each) + 1 developer call (~$1.8); best 0.68 vs baseline 0.32; v1 tied v0 → incumbent retained (tie rule). Workers ran before the MCP-context trim; later runs are cheaper.
 - Toy-task fix: discovery agents read the hidden target from `evaluate.py`; target is now seed-derived and the problem statement forbids evaluator inspection.
 
+## Phase 6 — Jev variant (2026-09-21, dream-rsi-jev 0.1.0)
+- [x] neutral extension points in main (`ext.py`), Observation.metrics/tags, fail classes screened/duplicate
+- [x] variant plugin: client (HTTP+mock+cache), features 1–6, CLI, commands, skill, judge example, 11 tests
+- [x] validation in mock mode (see docs/VARIANT-JEV.md); feature 6 default on, `toggle screening off`
+- [ ] live validation with a TypeSafe key (`dreamrsi-jev doctor`), threshold calibration
+
 ## Phase 5 — Multi-harness (2026-09-20, v1.1.0)
 - [x] `workers.py` worker builders (claude/codex/kimi/kimi-cli/dsh/custom) + `engines.HeadlessEngine` refactor
 - [x] `mcp_server.py` + `bin/dreamrsi-mcp` (9 tools) — verified through Codex, Kimi Code and DSH MCP clients

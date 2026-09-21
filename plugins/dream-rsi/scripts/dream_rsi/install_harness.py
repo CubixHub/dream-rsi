@@ -18,6 +18,7 @@ import time
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INTEG = os.path.join(PLUGIN_ROOT, "integrations")
 SKILL_DIR = os.path.join(PLUGIN_ROOT, "skills", "dream-rsi")
+JEV_SKILL_DIR = os.path.join(os.path.dirname(PLUGIN_ROOT), "dream-rsi-jev", "skills", "dream-rsi-jev")   # variant, optional
 MCP_BIN = os.path.join(PLUGIN_ROOT, "bin", "dreamrsi-mcp")
 STOP_HOOK = os.path.join(PLUGIN_ROOT, "hooks", "scripts", "stop-hook.sh")
 SESSION_HOOK = os.path.join(PLUGIN_ROOT, "hooks", "scripts", "session-start.sh")
@@ -156,10 +157,15 @@ class Installer:
             node[leaf] = value
         self.write(path, json.dumps(data, indent=2) + "\n")
 
+    def _variant_skill(self, skills_dir: str) -> None:
+        if os.path.isdir(JEV_SKILL_DIR) or self.uninstall:
+            self.symlink(JEV_SKILL_DIR, os.path.join(skills_dir, "dream-rsi-jev"))
+
     # ---- harnesses ----------------------------------------------------------------
     def codex(self) -> None:
         codex_home = os.environ.get("CODEX_HOME", os.path.join(self.home, ".codex"))
         self.symlink(SKILL_DIR, os.path.join(codex_home, "skills", "dream-rsi"))
+        self._variant_skill(os.path.join(codex_home, "skills"))
         pdir = os.path.join(codex_home, "prompts")
         for name in sorted(os.listdir(os.path.join(INTEG, "codex", "prompts"))):
             dst = os.path.join(pdir, name)
@@ -209,6 +215,7 @@ class Installer:
     def kimi(self) -> None:
         kimi_home = os.environ.get("KIMI_CODE_HOME", os.path.join(self.home, ".kimi-code"))
         self.symlink(SKILL_DIR, os.path.join(self.home, ".agents", "skills", "dream-rsi"))
+        self._variant_skill(os.path.join(self.home, ".agents", "skills"))
         adir = os.path.join(kimi_home, "agents")
         for name in sorted(os.listdir(os.path.join(INTEG, "kimi", "agents"))):
             dst = os.path.join(adir, name)
@@ -241,6 +248,7 @@ class Installer:
     def dsh(self) -> None:
         dsh_home = os.environ.get("DSH_HOME", os.path.join(self.home, ".dsh"))
         self.symlink(SKILL_DIR, os.path.join(dsh_home, "skills", "dream-rsi"))
+        self._variant_skill(os.path.join(dsh_home, "skills"))
         with open(os.path.join(INTEG, "dsh", "mcp-row.yml"), "r", encoding="utf-8") as f:
             row = f.read().replace("__DREAMRSI_MCP__", MCP_BIN)
         for prof in ("web", "headless", "dsh-tui"):
