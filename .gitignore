@@ -3,3 +3,6 @@ __pycache__/
 .dream-rsi/
 *.local.json
 .DS_Store
+# never commit API keys
+*.env
+typesafe.env

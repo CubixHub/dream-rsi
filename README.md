@@ -123,13 +123,25 @@ MCP server `bin/dreamrsi-mcp` (stdio) tools: `dreamrsi_init`, `dreamrsi_step`, `
 
 ## Variant: Dream-RSI + Jev (TypeSafe System One)
 
-`plugins/dream-rsi-jev` adds typed judgments as recorded observations without changing the main loop:
-failure triage, novelty/mechanism tags, a rubric judge evaluator, replay-trajectory diagnosis for the
-policy developer, candidate-policy pre-screening, and (default on, toggle) speculative pre-evaluation
-screening. Install `claude plugin install dream-rsi-jev@dream-rsi`, then on any run:
-`dreamrsi-jev init` (or `--from-example jev-judge-task`), `dreamrsi-jev toggle screening off`,
-`dreamrsi-jev doctor`. Without `TYPESAFE_API_KEY` it runs in deterministic mock mode. See
-[docs/VARIANT-JEV.md](docs/VARIANT-JEV.md).
+`plugins/dream-rsi-jev` is a separate plugin that adds **Jev** typed judgments (Noul probabilities,
+Choice distributions, Score levels) to the loop without changing it: every judgment is recorded on the
+node at evaluation time or given as between-round feedback, so replay stays exact and the main loop's
+semantics are untouched. Six features: failure triage, novelty/mechanism tags (repeats skip the
+evaluator), a rubric judge evaluator, replay-trajectory diagnosis for the policy developer,
+candidate-policy pre-screening, and speculative pre-evaluation screening (default on, toggle).
+
+```bash
+claude plugin install dream-rsi-jev@dream-rsi         # Claude Code; other harnesses get the skill via the installer
+mkdir -p ~/.config/dream-rsi && printf 'TYPESAFE_API_KEY=%s\n' 'your-key' > ~/.config/dream-rsi/typesafe.env && chmod 600 ~/.config/dream-rsi/typesafe.env
+dreamrsi-jev doctor                                    # one live System One call; without a key: mock mode
+dreamrsi-jev init                                      # on an existing run (or --from-example jev-judge-task)
+dreamrsi-jev toggle screening off                      # feature 6 off for an A/B run
+/dream-rsi:run --iterations 2                          # the loop runs exactly as before
+```
+
+The Jev API (`POST https://api.typesafe.ai/v1/systemone`, bearer key, `jev-latest`), how each feature
+uses it, rubric authoring and configuration: [plugins/dream-rsi-jev/README.md](plugins/dream-rsi-jev/README.md).
+Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md).
 
 ## Honcho (optional)
 
@@ -159,6 +171,7 @@ milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) t
 ## Repository layout
 
 ```
+plugins/dream-rsi-jev/       the Jev (TypeSafe System One) variant plugin — see its README
 plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   bin/                       dreamrsi · dreamrsi-mcp · dreamrsi-install-harness
   scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
