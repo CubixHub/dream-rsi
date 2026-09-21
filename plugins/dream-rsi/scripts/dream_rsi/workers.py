@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-WORKERS = ("claude", "codex", "kimi", "kimi-cli", "dsh", "custom")
+WORKERS = ("claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom")
 
 
 class WorkerError(RuntimeError):
@@ -51,6 +51,13 @@ def build_command(worker: str, prompt: str, *, project_dir: str, node_dir: str, 
     if worker == "dsh":
         cmd = ["dsh", "--profile", "headless"] + extra + [prompt]
         return cmd, {}
+    if worker == "agy":
+        # Antigravity CLI headless print mode; JSON result on stdout; no permission prompts; no turn time limit.
+        cmd = ["agy", "-p", prompt, "--output-format", "json", "--dangerously-skip-permissions",
+               "--print-timeout", "0", "--add-dir", node_dir]
+        if model:
+            cmd += ["--model", model]
+        return cmd + extra, {}
     if worker == "custom":
         if not command_template:
             raise WorkerError("worker=custom requires agent.command")
@@ -61,7 +68,7 @@ def build_command(worker: str, prompt: str, *, project_dir: str, node_dir: str, 
 
 
 def worker_available(worker: str) -> bool:
-    exe = {"claude": "claude", "codex": "codex", "kimi": "kimi", "kimi-cli": "kimi-cli", "dsh": "dsh"}.get(worker)
+    exe = {"claude": "claude", "codex": "codex", "kimi": "kimi", "kimi-cli": "kimi-cli", "dsh": "dsh", "agy": "agy"}.get(worker)
     return True if worker == "custom" else shutil.which(exe or "") is not None
 
 
@@ -83,13 +90,18 @@ def run_worker(worker: str, prompt_file: str, *, project_dir: str, node_dir: str
         return {"worker": worker, "error": f"command not found: {e}"}
     out = {"worker": worker, "returncode": proc.returncode, "stdout_tail": (proc.stdout or "")[-4000:],
            "stderr_tail": (proc.stderr or "")[-2000:]}
-    if worker == "claude":
+    if worker in ("claude", "agy"):
         for line in reversed((proc.stdout or "").strip().splitlines()):
             if line.startswith("{"):
                 try:
                     j = json.loads(line)
-                    out.update({k: j.get(k) for k in ("total_cost_usd", "num_turns", "session_id", "stop_reason")})
-                    out["result"] = (j.get("result") or "")[:2000]
+                    if worker == "claude":
+                        out.update({k: j.get(k) for k in ("total_cost_usd", "num_turns", "session_id", "stop_reason")})
+                        out["result"] = (j.get("result") or "")[:2000]
+                    else:   # agy: {"conversation_id","status","response","num_turns","usage":{...}}
+                        out.update({"num_turns": j.get("num_turns"), "session_id": j.get("conversation_id"),
+                                    "stop_reason": j.get("status"), "usage": j.get("usage")})
+                        out["result"] = (j.get("response") or "")[:2000]
                 except json.JSONDecodeError:
                     pass
                 break

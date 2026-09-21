@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — 2026-09-21 (Antigravity CLI; Jev variant 0.3.1)
+- **Antigravity CLI (`agy`)** support: `dreamrsi-install-harness agy` builds the plugin directory
+  `~/.gemini/config/plugins/dream-rsi/` (skills, `dream-rsi-orchestrator` main agent, `dream-rsi-discovery` and
+  `dream-rsi-policy-developer` subagents, `Stop` hook) and registers the MCP server in `~/.gemini/config/mcp_config.json`;
+  headless worker `--worker agy` (`agy -p … --output-format json --dangerously-skip-permissions`), result JSON parsed.
+- Both plugins ship a root `plugin.json` so `agy plugin install/validate <dir>` accepts them directly.
+- Tests: agy worker command + result parsing, installer target, Stop-hook contract (189 main tests).
+
 ## 1.3.0 — 2026-09-21 (self-run iterations 3–4; Jev variant 0.3.0)
 - Replay records `legal_at_stop`; `replay.pressure_signals` adds **width** and **stop** choice pressure next to
   branch pressure; `selection.json.contention` is measured on the *winner*, carries a `pressure_breakdown`,

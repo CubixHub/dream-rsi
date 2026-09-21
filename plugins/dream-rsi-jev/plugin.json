@@ -1,0 +1,6 @@
+{
+  "name": "dream-rsi-jev",
+  "version": "0.3.1",
+  "description": "Variant of the Dream-RSI loop that adds TypeSafe System One (Jev) typed judgments as recorded observations: failure triage, novelty/mechanism tagging, a Jev rubric evaluator, replay-trajectory diagnosis for the policy developer, candidate-policy pre-screening, and (toggle) speculative pre-evaluation screening. Requires the dream-rsi plugin; never changes the main loop's semantics.",
+  "_note": "Root manifest for the Antigravity CLI (agy plugin install/validate); Claude Code reads .claude-plugin/plugin.json."
+}

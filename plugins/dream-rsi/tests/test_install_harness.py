@@ -1,6 +1,6 @@
 """Unit tests for dream_rsi.install_harness.Installer (HARNESSES.md "Per-harness install").
 
-Targets exercised: codex, kimi, kimi-cli, dsh (not "claude" — that target shells out to the
+Targets exercised: codex, kimi, kimi-cli, dsh, agy (not "claude" — that target shells out to the
 real `claude` CLI and is out of scope for a fast, offline unit test).
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ if SCRIPTS_DIR not in sys.path:
 
 from dream_rsi.install_harness import Installer, MARK_BEGIN  # noqa: E402
 
-TARGETS = ["codex", "kimi", "kimi-cli", "dsh"]
+TARGETS = ["codex", "kimi", "kimi-cli", "dsh", "agy"]
 
 PERSONA_FIXTURE = """- id: something-before
   name: 'x'
@@ -94,6 +94,7 @@ class TestDryRun(InstallHarnessTestBase):
         self.assertFalse(os.path.exists(os.path.join(self.kimi_home, "mcp.json")))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".kimi")))
         self.assertFalse(os.path.exists(os.path.join(self.dsh_home, ".agent-presets")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".gemini")))
 
         # pre-existing files must be untouched
         with open(os.path.join(self.codex_home, "config.toml"), encoding="utf-8") as f:
@@ -158,6 +159,31 @@ class TestRealInstall(InstallHarnessTestBase):
             mcp = json.load(f)
         self.assertIn("dream-rsi", mcp["mcpServers"])
 
+    def test_agy_plugin_dir_agents_hooks_and_global_mcp(self):
+        cfg = os.path.join(self.home, ".gemini", "config")
+        pdir = os.path.join(cfg, "plugins", "dream-rsi")
+        with open(os.path.join(pdir, "plugin.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["name"], "dream-rsi")
+        self.assertTrue(os.path.islink(os.path.join(pdir, "skills", "dream-rsi")))
+        for name in ("dream-rsi-orchestrator", "dream-rsi-discovery", "dream-rsi-policy-developer"):
+            path = os.path.join(pdir, "agents", name + ".md")
+            self.assertTrue(os.path.isfile(path), path)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertTrue(text.startswith("---\nname: " + name + "\n"), text[:80])
+        with open(os.path.join(pdir, "agents", "dream-rsi-discovery.md"), encoding="utf-8") as f:
+            disc = f.read()
+        self.assertIn("subagent: true", disc)
+        self.assertIn("discovery agent", disc)                       # paper prompt body carried over
+        self.assertEqual(disc.count("\n---\n"), 1)                   # exactly one frontmatter block
+        with open(os.path.join(pdir, "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)
+        self.assertEqual(len(hooks["dream-rsi"]["Stop"]), 1)
+        self.assertIn("stop-hook-agy.sh", hooks["dream-rsi"]["Stop"][0]["command"])
+        with open(os.path.join(cfg, "mcp_config.json"), encoding="utf-8") as f:
+            mcp = json.load(f)
+        self.assertTrue(mcp["mcpServers"]["dream-rsi"]["command"].endswith("dreamrsi-mcp"))
+
     def test_dsh_cordis_patch_gets_exactly_one_marker_block(self):
         for prof in ("web", "headless"):
             path = os.path.join(self.dsh_home, "profiles", prof, "cordis.patch.yml")
@@ -198,6 +224,9 @@ class TestUninstall(InstallHarnessTestBase):
         for name in os.listdir(prompts_dir):
             self.assertFalse(os.path.exists(os.path.join(self.codex_home, "prompts", name)))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".kimi", "agents", "dream-rsi", "agent.yaml")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".gemini", "config", "plugins", "dream-rsi")))
+        with open(os.path.join(self.home, ".gemini", "config", "mcp_config.json"), encoding="utf-8") as f:
+            self.assertNotIn("dream-rsi", json.load(f).get("mcpServers", {}))
         self.assertFalse(os.path.exists(os.path.join(self.dsh_home, ".agent-presets", "dream-rsi")))
 
     def test_codex_config_toml_preserves_original_only(self):
@@ -227,3 +256,34 @@ class TestUninstall(InstallHarnessTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAgyStopHook(unittest.TestCase):
+    """The agy Stop hook answers the Antigravity contract (camelCase stdin, {"decision":"continue"} stdout)."""
+
+    def test_continue_while_armed_and_noop_otherwise(self):
+        import subprocess
+        hook = os.path.join(ROOT, "integrations", "agy", "hooks", "stop-hook-agy.sh")
+        proj = tempfile.mkdtemp(prefix="dreamrsi-agyhook-")
+        try:
+            dreamrsi = os.path.join(ROOT, "bin", "dreamrsi")
+            root = os.path.join(proj, ".dream-rsi")
+            subprocess.run([dreamrsi, "--root", root, "init", "--from-example", "toy-task", "--engine", "mock",
+                            "--workers", "2", "--rounds", "1"], check=True, capture_output=True)
+            payload = json.dumps({"conversationId": "conv-1", "workspacePaths": [proj], "terminationReason": "model_stop"})
+            env = {k: v for k, v in os.environ.items() if k != "DREAMRSI_WORKER"}
+            # not armed -> silent no-op
+            p = subprocess.run(["bash", hook], input=payload, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0); self.assertEqual(p.stdout.strip(), "")
+            subprocess.run([dreamrsi, "--root", root, "loop", "start", "--iterations", "1"], check=True, capture_output=True)
+            p = subprocess.run(["bash", hook], input=payload, capture_output=True, text=True, env=env)
+            out = json.loads(p.stdout)
+            self.assertEqual(out["decision"], "continue"); self.assertIn("spawn_discovery", out["reason"])
+            # a headless worker attempt must never be held open by the hook
+            p = subprocess.run(["bash", hook], input=payload, capture_output=True, text=True, env={**env, "DREAMRSI_WORKER": "agy"})
+            self.assertEqual(p.stdout.strip(), "")
+            # errors / max-steps terminations are not re-entered
+            p = subprocess.run(["bash", hook], input=payload.replace("model_stop", "error"), capture_output=True, text=True, env=env)
+            self.assertEqual(p.stdout.strip(), "")
+        finally:
+            shutil.rmtree(proj, ignore_errors=True)

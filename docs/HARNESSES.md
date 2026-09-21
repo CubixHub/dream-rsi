@@ -1,6 +1,6 @@
-# Multi-harness design: Claude Code, Codex CLI, Kimi Code CLI, kimi-cli, DSH (web / tui / headless)
+# Multi-harness design: Claude Code, Codex CLI, Kimi Code CLI, kimi-cli, DSH (web / tui / headless), Antigravity CLI
 
-Status: v1.1 (2026-09-20). Extends DESIGN.md; the core loop, data model and CLI are unchanged.
+Status: v1.4 (2026-09-21; Antigravity CLI added). Extends DESIGN.md; the core loop, data model and CLI are unchanged.
 
 ## Principle
 
@@ -9,9 +9,9 @@ deterministic work is `dreamrsi step`. A harness only has to provide three thing
 
 | Need | Universal mechanism | Harness-native mechanism |
 |---|---|---|
-| **Call the loop** | `dreamrsi` CLI on PATH, or the **MCP server** `dreamrsi-mcp` (tools `dreamrsi_step`, `dreamrsi_status`, …) | Claude: plugin commands · Codex: `~/.codex/prompts/dream-rsi-*.md` (`/prompts:dream-rsi-run`) · Kimi Code: `/skill:dream-rsi` · DSH: skill + agent preset "Dream-RSI mode" |
-| **Run W discovery agents in parallel** (+ the policy developer) | **worker engine**: `dreamrsi run --engine headless --worker {claude,codex,kimi,kimi-cli,dsh,custom}` spawns one non-interactive CLI process per attempt (thread pool, W at a time) | Claude: Agent tool subagents/teammates/Workflow · Kimi Code: custom agents (`~/.kimi-code/agents/dream-rsi-*.md`) dispatched as sub-agents · kimi-cli: `subagents:` in agent.yaml · DSH: `subagent` tool (background, continuable) |
-| **Keep going until done** | `dreamrsi run` drives the whole loop itself (no hook needed) | Claude: Stop hook · Codex: Stop hook (`decision: block`, same schema) · Kimi Code: `[[hooks]] event="Stop"` (exit 2 + reason) · DSH: `ralph` tool / MCP `dreamrsi_run_start` |
+| **Call the loop** | `dreamrsi` CLI on PATH, or the **MCP server** `dreamrsi-mcp` (tools `dreamrsi_step`, `dreamrsi_status`, …) | Claude: plugin commands · Codex: `~/.codex/prompts/dream-rsi-*.md` (`/prompts:dream-rsi-run`) · Kimi Code: `/skill:dream-rsi` · DSH: skill + agent preset "Dream-RSI mode" · Antigravity: `dream-rsi` skill + `dream-rsi` entry in `~/.gemini/config/mcp_config.json` |
+| **Run W discovery agents in parallel** (+ the policy developer) | **worker engine**: `dreamrsi run --engine headless --worker {claude,codex,kimi,kimi-cli,dsh,agy,custom}` spawns one non-interactive CLI process per attempt (thread pool, W at a time) | Claude: Agent tool subagents/teammates/Workflow · Kimi Code: custom agents (`~/.kimi-code/agents/dream-rsi-*.md`) dispatched as sub-agents · kimi-cli: `subagents:` in agent.yaml · DSH: `subagent` tool (background, continuable) · Antigravity: `invoke_subagent` with the plugin's `dream-rsi-discovery` / `dream-rsi-policy-developer` agents |
+| **Keep going until done** | `dreamrsi run` drives the whole loop itself (no hook needed) | Claude: Stop hook · Codex: Stop hook (`decision: block`, same schema) · Kimi Code: `[[hooks]] event="Stop"` (exit 2 + reason) · DSH: `ralph` tool / MCP `dreamrsi_run_start` · Antigravity: plugin `hooks.json` `Stop` hook (`{"decision":"continue"}` + reason) |
 
 Two operating modes per harness:
 
@@ -31,6 +31,7 @@ Two operating modes per harness:
 | `kimi` (Kimi Code CLI) | `kimi -p <prompt> --output-format text --add-dir <node_dir> [-m M]` | yes (discovery + developer stages ran) |
 | `kimi-cli` (Moonshot kimi-cli) | `kimi-cli --print --yolo --final-message-only -w <project> [-m M] -p <prompt>` | configured; API key expired on this box (401) |
 | `dsh` | `dsh --profile headless <prompt>` | yes (full 1-iteration loop completed) |
+| `agy` (Antigravity CLI) | `agy -p <prompt> --output-format json --dangerously-skip-permissions --print-timeout 0 --add-dir <node_dir> [--model M]` | yes (full 1-iteration loop completed, 2026-09-21) |
 | `custom` | `agent.command` template with `{prompt_file} {node_dir} {project_dir} {model}` | n/a |
 
 The worker's cwd is the **project dir** (not the attempt dir) so per-directory memory hooks
@@ -54,7 +55,7 @@ When enabled, the CLI posts one message per milestone (`iteration_frozen`, `poli
 peer on first use) so the run's progress is part of the user's memory. API key from
 `HONCHO_API_KEY`, `~/.config/memory-stack/honcho.env`, or `~/.honcho/config.json`. Fail-open.
 
-## Per-harness install (`bin/dreamrsi-install-harness <codex|kimi|kimi-cli|dsh|all> [--dry-run] [--uninstall]`)
+## Per-harness install (`bin/dreamrsi-install-harness <codex|kimi|kimi-cli|dsh|agy|all> [--dry-run] [--uninstall]`)
 
 | harness | files written (idempotent, backups `*.bak-dreamrsi-<ts>`) |
 |---|---|
@@ -62,6 +63,7 @@ peer on first use) so the run's progress is part of the user's memory. API key f
 | Kimi Code CLI | `~/.agents/skills/dream-rsi` symlink; `~/.kimi-code/agents/dream-rsi-discovery.md`, `dream-rsi-policy-developer.md`, `dream-rsi-orchestrator.md`; `dream-rsi` entry in `~/.kimi-code/mcp.json`; `[[hooks]] event="Stop"` block in `~/.kimi-code/config.toml` |
 | kimi-cli | `~/.kimi/agents/dream-rsi/agent.yaml` (+ `discovery.yaml`, `developer.yaml` subagents); `dream-rsi` in `~/.kimi/mcp.json` |
 | DSH | `~/.dsh/skills/dream-rsi` symlink; `mcp-dream-rsi` row appended to `~/.dsh/profiles/{web,headless,dsh-tui}/cordis.patch.yml`; agent preset `~/.dsh/.agent-presets/dream-rsi/` (preset.yml, agent.cordis.yml derived from the installed standard preset with a Dream-RSI persona, skills/) |
+| Antigravity CLI (`agy`) | plugin directory `~/.gemini/config/plugins/dream-rsi/` (`plugin.json`; `skills/dream-rsi` + `skills/dream-rsi-jev` symlinks; agents `dream-rsi-orchestrator.md` (main agent), `dream-rsi-discovery.md` and `dream-rsi-policy-developer.md` (subagents built from the plugin's own agent files); `hooks.json` with the `Stop` hook `integrations/agy/hooks/stop-hook-agy.sh`); `dream-rsi` server in `~/.gemini/config/mcp_config.json`. `agy plugin install plugins/dream-rsi` also works (the repo ships a root `plugin.json` for it) but copies the plugin and does not register the MCP server or the Stop hook. |
 | Claude Code | already a plugin (`claude plugin install dream-rsi@dream-rsi`) |
 
 ## Validation matrix (what "works natively" means here)
@@ -72,6 +74,22 @@ peer on first use) so the run's progress is part of the user's memory. API key f
    harness can call `dreamrsi_status` through its own MCP client (headless smoke).
 3. Installer dry-run reports every file; real install leaves configs valid (TOML/JSON parse) and the
    harness still boots headless.
+
+## Antigravity CLI notes
+
+- Customization model (from agy's bundled `agy-customizations` skill): plugins live under a customization root
+  (`~/.gemini/config/plugins/<name>/`), agents are Markdown with frontmatter (`mainAgent: true` makes the agent
+  selectable with `agy --agent <name>` and listed by `agy agents`; `subagent: true` marks it for `invoke_subagent`),
+  skills are `skills/<name>/SKILL.md`, hooks are a named map in `hooks.json` (`Stop` handlers receive camelCase JSON
+  on stdin — `workspacePaths`, `conversationId`, `terminationReason` — and answer `{"decision": "continue", "reason": …}`).
+- Verified 2026-09-21 with agy 1.2.7: `agy agents` lists `dream-rsi-orchestrator`; a headless orchestrator turn saw both
+  subagents and both skills and called `dreamrsi_status` through the MCP server; `agy plugin validate` reports
+  2 skills, 3 agents, 1 hook; the `agy` worker completed a full 1-iteration loop on the toy task.
+- The Stop hook is global to the plugin, so it also fires inside headless worker attempts; the hook exits immediately when
+  `DREAMRSI_WORKER` is set (the worker engine sets it), only re-enters on `terminationReason = model_stop`, and only
+  when the workspace holds an armed `.dream-rsi/loop.local.json` (`dreamrsi loop start`).
+- `--dangerously-skip-permissions` is required for unattended worker attempts; the project directory must be a trusted
+  workspace (`~/.gemini/antigravity-cli/settings.json: trustedWorkspaces`).
 
 ## Codex approval gotcha
 
