@@ -28,7 +28,7 @@ DEFAULTS = {
     "beta2": 0.005,
     "beta_sweep": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
     "pareto_lambda": 0.5,
-    "selection": {"metric": "eq1"},
+    "selection": {"metric": "eq1", "require_pressure_to_promote": False},   # gate self-discovered (iter4 b00a00)
     "grid": {"hard_max_branch_count": 8, "hard_max_refine_count": 8,
              "fallback_branch_count": None, "fallback_refine_count": None,
              # PAPER-GAP / self-discovered (2026-09-21 self-run, iter1 b01a00 + iter2 b00a00): a cold-start grid with

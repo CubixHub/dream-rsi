@@ -244,3 +244,53 @@ class TestSelfDiscoveredImprovements(unittest.TestCase):
         v = evaluate_node(Task.load(root), cell["node_dir"])
         self.assertEqual(v["metrics"]["jev"]["failure"]["harness_fail_class"], "runtime")
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestSelfRunIterations3And4(unittest.TestCase):
+    """Improvements discovered by iterations 3–4 of the 2026-09-21 self-run."""
+
+    def test_diagnosis_state_reads_nested_repairable_p(self):
+        from dream_rsi_jev import feedback as F
+        world = {"trail": [{"round": 1, "batch": ["b00a00"], "revealed": ["b00a00"], "best_after": None}],
+                 "world_size": 1, "world_best": None, "stop_reason": "max_rounds", "revealed_n": 1}
+        tree = {"nodes": [{"id": "b00a00", "score": None, "fail_class": "runtime",
+                           "metrics": {"jev": {"failure": {"repairable_p": 0.7, "fail_class": "runtime"}}}}]}
+        st = F._trajectory_state(world, tree, 3)
+        self.assertEqual(st["rounds"][0]["revealed"][0]["repairable_p"], 0.7)   # was always None before the fix
+        tree["nodes"][0]["metrics"] = {"jev": {"repairable_p": 0.2}}
+        self.assertEqual(F._trajectory_state(world, tree, 3)["rounds"][0]["revealed"][0]["repairable_p"], 0.2)
+
+    def test_prior_digests_are_tiered_and_confidence_gated(self):
+        from dream_rsi_jev.context import prior_digests, prior_proposals
+        tmp = tempfile.mkdtemp(prefix="jev-digest-")
+        root = _init_toy(tmp)
+        task = Task.load(root)
+        att = os.path.join(root, "runs", "iter_0001", "attempts")
+        confs = {0: 0.24, 1: 0.39, 2: 0.9, 3: 0.95, 4: 0.46, 5: 0.52, 6: 0.8, 7: 0.7, 8: None, 9: 0.9, 10: 0.9, 11: 0.9}
+        for i in range(12):
+            d = os.path.join(att, f"b{i:02d}a00"); os.makedirs(os.path.join(d, "eval"), exist_ok=True)
+            open(os.path.join(d, "proposal.md"), "w").write(f"# proposal {i}\n\n" + ("idea %d words " % i) * 200)
+            json.dump({"score": i / 10}, open(os.path.join(d, "eval", "score.json"), "w"))
+            if confs[i] is not None:
+                json.dump({"mechanism": "algorithm", "mechanism_confidence": confs[i]}, open(os.path.join(d, "eval", "jev_novelty.json"), "w"))
+        node = os.path.join(att, "b12a00"); os.makedirs(node, exist_ok=True)
+        full = prior_proposals(task, node, 12, 1200)
+        tiered = prior_digests(task, node, 12, 1200, full_detail_n=4, digest_chars=200, min_mechanism_confidence=0.5)
+        self.assertEqual(len(tiered), len(full))                         # nothing dropped (baseline + 12)
+        self.assertEqual([x["id"] for x in tiered], [x["id"] for x in full])
+        self.assertEqual([x["proposal"] for x in tiered[-4:]], [x["proposal"] for x in full[-4:]])   # newest 4 in full
+        digests = [x for x in tiered[:-4] if x.get("digest")]
+        self.assertTrue(all(len(x["proposal"]) <= 240 for x in digests))
+        by_id = {x["id"]: x for x in tiered}
+        for i, c in confs.items():
+            item = by_id[f"iter_0001/attempts/b{i:02d}a00"]
+            if i >= 8:
+                continue                                                  # in the full-detail tier
+            if c is None:
+                self.assertFalse(item.get("digest"))                      # no cached judgment: full excerpt kept
+            elif c >= 0.5:
+                self.assertTrue(item["proposal"].startswith("[algorithm] "))
+            else:
+                self.assertFalse(item["proposal"].startswith("["))       # coin-flip tag dropped
+        self.assertLess(sum(len(x["proposal"]) for x in tiered), 0.6 * sum(len(x["proposal"]) for x in full))
+        shutil.rmtree(tmp, ignore_errors=True)

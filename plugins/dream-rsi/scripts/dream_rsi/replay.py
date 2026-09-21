@@ -6,6 +6,27 @@ from .scoring import ReplayWeights, replay_score, curve_auc, effective_sequentia
 from .tree import DiscoveryTree
 
 
+def pressure_signals(trail, stop_reason, workers: int, legal_at_stop=None) -> dict:
+    """Choice-pressure diagnostics from an already-recorded trail (self-discovered: iter2 b00a00, iter3 b00a00).
+
+    ``branch``: a round had more legal candidates than worker slots (the original signal);
+    ``width``:  a round opened fewer cells than it legally could have;
+    ``stop``:   the policy submitted an empty batch while legal actions remained.
+    Any of the three means the policy exercised a real judgment the replay can discriminate on.
+    """
+    trail = list(trail or [])
+    branch_rounds = sum(1 for t in trail if int(t.get("legal_before", 0)) > int(t.get("workers", workers)))
+    width_rounds = sum(1 for t in trail
+                       if len(t.get("batch") or []) < min(int(t.get("legal_before", 0)), int(t.get("workers", workers))))
+    if legal_at_stop is None:      # replays recorded before 1.3.0 lack the exact count: best available proxy
+        legal_at_stop = int(trail[-1].get("legal_before", 0)) if trail else 0
+    stop = bool(trail) and stop_reason == "empty_batch" and int(legal_at_stop) > 0
+    return {"pressure_rounds": branch_rounds, "had_selection_pressure": branch_rounds > 0,
+            "width_pressure_rounds": width_rounds, "had_width_pressure": width_rounds > 0,
+            "had_stop_pressure": stop,
+            "had_choice_pressure": branch_rounds > 0 or width_rounds > 0 or stop}
+
+
 def replay_world(policy_source: str, tree: DiscoveryTree, workers: int, round_limit: int,
                  baseline_score, config: dict | None, weights: ReplayWeights,
                  limits: dict | None = None, directions=None) -> dict:
@@ -29,11 +50,10 @@ def replay_world(policy_source: str, tree: DiscoveryTree, workers: int, round_li
     V = replay_score(best, n, k, weights)
     batches = r.get("batches", [])
     trail = r.get("trail", [])
-    # selection pressure: did the policy ever have more legal candidates than it could open in one round?
-    pressure_rounds = sum(1 for t in trail if int(t.get("legal_before", 0)) > int(t.get("workers", workers)))
+    sig = pressure_signals(trail, r.get("stop_reason"), workers, r.get("legal_at_stop"))
     return {
         "status": "ok", "V": V, "best": best, "revealed_n": n, "rounds": k, "revealed": r["revealed"],
-        "had_selection_pressure": pressure_rounds > 0, "pressure_rounds": pressure_rounds,
+        **sig, "legal_at_stop": r.get("legal_at_stop"),
         "batches": batches, "trail": r.get("trail", []), "curve": r.get("curve", []),
         "stop_reason": r.get("stop_reason"), "world_size": world_size, "world_best": world_best,
         "auc": curve_auc(r.get("curve", []), world_size, baseline_score, world_best),

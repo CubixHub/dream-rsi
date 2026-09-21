@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 — 2026-09-21 (self-run iterations 3–4; Jev variant 0.3.0)
+- Replay records `legal_at_stop`; `replay.pressure_signals` adds **width** and **stop** choice pressure next to
+  branch pressure; `selection.json.contention` is measured on the *winner*, carries a `pressure_breakdown`,
+  flags evidence-free promotions (`promoted_challenger`), and the new `selection.require_pressure_to_promote`
+  (default false) keeps the incumbent instead of deploying an evidence-free challenger.
+- Developer prompt: only the latest version's feedback is inlined; earlier versions of the cycle are one-line
+  digests (the template already points at `$history_dir/v*/`).
+- `dreamrsi run` waits on `busy` / `evaluating` (multi-harness contention) instead of exiting 2.
+- Jev 0.3.0: `feedback.py` reads `metrics.jev.failure.repairable_p` (the `starved_repairable` diagnosis was
+  blind); novelty screening sends tiered priors (`features.novelty.{full_detail_n, digest_chars,
+  min_mechanism_confidence}`), roughly halving its token cost.
+- docs/SELF-RUN-2026-09-21.md: iterations 3–4, findings 11–16, eight more proposals; 200 tests.
+
 ## 1.2.1 — 2026-09-21 (improvements discovered by the system's own self-run)
 - `grid.cold_start_margin` (1): cold-start grid has W+1 roots so iteration-1 dreaming can discriminate
   policies; replay reports `had_selection_pressure`; `selection.json.contention` marks evidence-free ties.

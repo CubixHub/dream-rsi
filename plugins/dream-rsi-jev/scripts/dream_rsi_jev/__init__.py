@@ -5,4 +5,4 @@ guidance into the discovery prompt and never runs inside a policy's ``solve()``,
 exact and prefix-only (see docs/VARIANT-JEV.md).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

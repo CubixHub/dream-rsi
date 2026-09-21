@@ -127,3 +127,34 @@ class TestSelfDiscoveredImprovements(unittest.TestCase):
         self.assertFalse(branch_failed_hard(O(evaluated=True, fail_class="runtime", score=None)))
         self.assertTrue(branch_failed_hard(O(evaluated=True, fail_class="env", score=None)))
         self.assertFalse(branch_failed_hard(O(evaluated=True, fail_class="ok", score=1.0)))
+
+
+class TestRunWaitsOnContention(unittest.TestCase):
+    """Self-discovered (2026-09-21 self-run, iter4 b02a00): `dreamrsi run` waits on busy/evaluating instead of crashing."""
+
+    def test_run_waits_for_a_held_lock_then_completes(self):
+        import argparse
+        import contextlib
+        import io
+        import threading
+        from dream_rsi import cli
+        tmp = tempfile.mkdtemp(prefix="dreamrsi-runwait-")
+        root = os.path.join(tmp, ".dream-rsi")
+        subprocess.run([DREAMRSI, "--root", root, "init", "--from-example", "toy-task", "--engine", "mock",
+                        "--workers", "2", "--rounds", "1", "--revisions", "1"], capture_output=True, check=True)
+        task = Task.load(root)
+        lock = RunLock(os.path.join(root, "LOCK"), owner="other-harness")
+        lock.acquire()
+        threading.Timer(0.4, lock.release).start()
+        waits = []
+        real_sleep = cli.time.sleep
+        cli.time.sleep = lambda s: (waits.append(s), real_sleep(0.1))
+        try:
+            ns = argparse.Namespace(root=root, engine="mock", model=None, worker=None, iterations=1, max_steps=100, quiet=True)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.cmd_run(ns)          # used to raise CliError("unexpected action busy")
+        finally:
+            cli.time.sleep = real_sleep
+        self.assertTrue(waits and waits[0] == 5, f"expected a busy wait of retry_after_sec=5, got {waits}")
+        self.assertIn("Dream-RSI report", out.getvalue())
+        self.assertEqual(json.load(open(task.state_file()))["phase"], "done")

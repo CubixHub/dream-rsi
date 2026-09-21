@@ -24,8 +24,10 @@ def _trajectory_state(world_json: dict, tree: dict | None, W: int) -> dict:
         revealed = []
         for cid in r.get("revealed", []):
             n = nodes.get(cid, {})
+            j = (n.get("metrics") or {}).get("jev") or {}
+            # self-discovered (iter3 b02a00): failure_triage writes metrics.jev.failure.repairable_p
             revealed.append({"cell": cid, "score": n.get("score"), "fail_class": n.get("fail_class"),
-                             "repairable_p": ((n.get("metrics") or {}).get("jev") or {}).get("repairable_p")})
+                             "repairable_p": (j.get("failure") or {}).get("repairable_p", j.get("repairable_p"))})
         rounds.append({"round": r.get("round"), "batch_size": len(r.get("batch", [])), "batch": r.get("batch"),
                        "revealed": revealed, "best_after": r.get("best_after")})
     return {"workers_W": W, "world_size": world_json.get("world_size"), "world_best": world_json.get("world_best"),
