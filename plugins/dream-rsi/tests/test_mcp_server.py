@@ -49,7 +49,7 @@ class TestBasicProtocol(unittest.TestCase):
         names = {t["name"] for t in tools}
         expected = {"dreamrsi_protocol", "dreamrsi_init", "dreamrsi_step", "dreamrsi_status",
                    "dreamrsi_report", "dreamrsi_replay", "dreamrsi_loop", "dreamrsi_run_start",
-                   "dreamrsi_run_status"}
+                   "dreamrsi_run_status", "dreamrsi_evaluate"}
         self.assertEqual(names, expected)
         self.assertEqual(len(tools), 10)
 
