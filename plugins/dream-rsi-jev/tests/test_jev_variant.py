@@ -117,13 +117,20 @@ class TestHooksEndToEnd(unittest.TestCase):
         self.assertEqual([n for n in nodes if n["fail_class"] == "screened"], [])
         self.assertTrue(all("p_beats_parent" not in n["metrics"].get("jev", {}) for n in nodes))
 
-    def test_duplicate_screening(self):
+    def test_duplicate_screening_respects_budget(self):
         _set(self.root, ["jev", "features", "novelty", "duplicate_threshold"], 0.99)   # everything with a prior is a duplicate
         _set(self.root, ["jev", "features", "speculative", "enabled"], False)
         nodes = self._run()
         dups = [n for n in nodes if n["fail_class"] == "duplicate"]
         self.assertGreater(len(dups), 0)
         self.assertTrue(all("jev:duplicate" in n["tags"] for n in dups))
+        # screening budget: at most half of each round's batch (W=4 -> 2) is skipped; the rest are evaluated
+        by_round = {}
+        for n in nodes:
+            by_round.setdefault(n["round"], []).append(n)
+        for r, ns in by_round.items():
+            self.assertLessEqual(sum(n["fail_class"] == "duplicate" for n in ns), len(ns) // 2, f"round {r}")
+            self.assertGreaterEqual(sum(n["score"] is not None for n in ns), 1)
 
     def test_disable_restores_plain_loop(self):
         subprocess.run([JEV, "--root", self.root, "disable"], check=True, capture_output=True)

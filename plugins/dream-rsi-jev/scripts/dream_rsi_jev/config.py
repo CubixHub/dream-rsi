@@ -12,6 +12,7 @@ DEFAULTS = {
     "mock": None,                    # None = auto (mock when no API key); true/false to force
     "cache": True,
     "timeout_sec": 30,
+    "screening_budget": {"max_skip_fraction": 0.5, "min_evaluated": 1},   # per round: never skip more than this
     "features": {
         # 1. failure triage (enricher)
         "failure_triage": {"enabled": True, "override_fail_class": True, "min_confidence": 0.6},

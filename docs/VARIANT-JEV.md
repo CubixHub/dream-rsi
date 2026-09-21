@@ -80,6 +80,18 @@ plugins/dream-rsi-jev/
 - `disable` restores a run with no `jev` metrics. Judge example: baseline scores in [0,1] with four
   dimensions; missing artifact → `no_artifact`. Main suite unchanged (176 tests).
 
+## Live validation (2026-09-21, key present)
+
+- `dreamrsi-jev doctor`: live call OK (`jev-latest`, urgency Noul 0.95 on an urgent message).
+- Rubric judge on the deliberately weak baseline note: composite 0.23; idempotency at level 1.1
+  ("check-then-act window", confidence 0.9), operability 0.02 (no metrics), failure_modes 0.34,
+  concision 1.04, gate 0.90. This matches a human reading of the note.
+- Toy task with the mock engine's content-free proposals: novelty 0.04–0.06 for every attempt → all
+  flagged as repeats. Correct, but it produced a round with no scores; fixed with the per-round
+  **screening budget** (`max_skip_fraction` 0.5, `min_evaluated` 1).
+- Candidate screen on the mock policy library flagged `nondeterministic=0.59` (warn only).
+- 14 cached requests; no extension warnings.
+
 ## Open questions for the live model
 
 Calibration of `min_p` and `duplicate_threshold` on a real task; whether `override_fail_class` should
