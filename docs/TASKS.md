@@ -54,7 +54,7 @@ Legend: [ ] todo · [~] in progress · [x] done · owner in parentheses.
 - [x] `mcp_server.py` + `bin/dreamrsi-mcp` (9 tools) — verified through Codex, Kimi Code and DSH MCP clients
 - [x] `honcho.py` optional milestone logging (v3 REST) — verified: messages from kimi/dsh runs in session `dream-rsi-toy-task`
 - [x] `integrations/` (Codex prompts, Kimi agents + Stop hook, kimi-cli agent.yaml, DSH preset + MCP row) + `bin/dreamrsi-install-harness` — installed on this machine
-- [x] Real worker loops: dsh complete (1 iteration); kimi and codex ran discovery + developer stages (see run logs in `~/dream-rsi-worker-*`)
+- [x] Real worker loops: full 1-iteration loops completed with `--worker dsh`, `--worker codex`, `--worker kimi` (logs in `~/dream-rsi-worker-*`); Honcho received iteration_frozen / dream_started / policy_selected / run_done for each
 - [ ] kimi-cli live validation blocked: API key expired (`kimi-cli login` needed); config installed
 - [x] Codex gotcha: MCP calls need `default_tools_approval_mode = "auto"` AND a full-access sandbox (Codex auto-rejects under `approval_policy=never` otherwise)
 - [x] tests for workers/mcp/installer/honcho — suite now 172 tests; MCP isError bug found by tests and fixed
