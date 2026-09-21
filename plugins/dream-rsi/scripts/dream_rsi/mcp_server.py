@@ -18,7 +18,7 @@ from .config import find_run_dir, RUN_DIRNAME
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DREAMRSI = os.path.join(PLUGIN_ROOT, "bin", "dreamrsi")
 PROTOCOL_FILE = os.path.join(PLUGIN_ROOT, "skills", "dream-rsi", "references", "operator-protocol.md")
-SERVER_INFO = {"name": "dream-rsi", "version": "1.1.0"}
+SERVER_INFO = {"name": "dream-rsi", "version": "1.1.1"}
 _JOBS: dict[str, dict] = {}
 
 
@@ -55,11 +55,16 @@ TOOLS = [
          "rounds": {"type": "integer"}, "revisions": {"type": "integer"},
          "worker": {"type": "string", "description": "headless worker harness: claude|codex|kimi|kimi-cli|dsh|custom"},
          "force": {"type": "boolean"}}}},
-    {"name": "dreamrsi_step", "description": "Advance the Dream-RSI loop: performs all deterministic work (evaluate finished attempts, record nodes, freeze the world, replay, select) and returns the ONE LLM action to perform next: spawn_discovery (spawn one discovery agent per listed cell, in parallel, each given the contents of its prompt_file; when all finished call dreamrsi_step again), spawn_developer (spawn a policy-developer agent with prompt_file writing to output_files), or done.",
+    {"name": "dreamrsi_step", "description": "Advance the Dream-RSI loop: performs the deterministic work (record evaluated attempts, freeze the world, replay, select) and returns the ONE action to perform next: spawn_discovery (spawn one discovery agent per listed cell, in parallel, each given the contents of its prompt_file; when all finished call dreamrsi_step again), spawn_developer (spawn a policy-developer agent with prompt_file writing to output_files), evaluating (a detached evaluator is scoring finished attempts: wait retry_after_sec and call again; never re-run evaluations yourself), busy (another step is running: wait 5 s), or done. Evaluation is never done inside this call unless block=true, so it returns within seconds.",
      "inputSchema": {"type": "object", "properties": {"root": {"type": "string"}, "project_dir": {"type": "string"},
                                                       "dry": {"type": "boolean"}, "force": {"type": "boolean"},
+                                                      "block": {"type": "boolean", "description": "evaluate inline (may take minutes); default false"},
                                                       "format": {"type": "string", "enum": ["json", "prompt"]},
                                                       "target_iterations": {"type": "integer"}}}},
+    {"name": "dreamrsi_evaluate", "description": "Evaluate finished attempts of the pending batch now (parallel, idempotent). With detach=true starts a background evaluator and returns its status; otherwise blocks. Optional cells list limits it to specific cells (e.g. evaluate each attempt as soon as it finishes).",
+     "inputSchema": {"type": "object", "properties": {"root": {"type": "string"}, "project_dir": {"type": "string"},
+                                                      "cells": {"type": "array", "items": {"type": "string"}},
+                                                      "detach": {"type": "boolean"}, "parallelism": {"type": "integer"}}}},
     {"name": "dreamrsi_status", "description": "Current run state (iteration, phase, pending batch, dream versions).",
      "inputSchema": {"type": "object", "properties": {"root": {"type": "string"}, "project_dir": {"type": "string"}, "brief": {"type": "boolean"}}}},
     {"name": "dreamrsi_report", "description": "Markdown report: per-iteration results, cost split, selections, best artifact.",
@@ -107,6 +112,8 @@ def call_tool(name: str, a: dict) -> str:
         return f"error: no {RUN_DIRNAME}/task.json found; pass project_dir or run dreamrsi_init"
     if name == "dreamrsi_step":
         args = ["step", "--format", a.get("format", "json")]
+        if not a.get("block"):
+            args.append("--async")
         if a.get("dry"):
             args.append("--dry")
         if a.get("force"):
@@ -114,6 +121,15 @@ def call_tool(name: str, a: dict) -> str:
         if a.get("target_iterations"):
             args += ["--target", str(a["target_iterations"])]
         return _run(args, ra, timeout=1800)
+    if name == "dreamrsi_evaluate":
+        args = ["evaluate"] + list(a.get("cells") or [])
+        if not a.get("cells"):
+            args.append("--pending")
+        if a.get("detach"):
+            args.append("--detach")
+        if a.get("parallelism"):
+            args += ["--parallelism", str(a["parallelism"])]
+        return _run(args, ra, timeout=float(a.get("timeout_sec", 7200)))
     if name == "dreamrsi_status":
         return _run(["status"] + (["--brief"] if a.get("brief") else []), ra)
     if name == "dreamrsi_report":

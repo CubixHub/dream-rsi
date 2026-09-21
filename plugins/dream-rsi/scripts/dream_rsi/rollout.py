@@ -2,9 +2,12 @@
 the online stepper, node-workspace materialization, evaluation & recording, finalization."""
 from __future__ import annotations
 
+import concurrent.futures as cf
 import os
 import shutil
 import string
+import subprocess
+import sys
 import time
 
 from .config import Task
@@ -203,12 +206,128 @@ def pending_status(task: Task, t: int) -> dict | None:
     return p
 
 
-def evaluate_pending(task: Task, t: int, log=None) -> dict:
-    """Evaluate all cells of the pending batch, record nodes, advance the round."""
+# ---- evaluation: parallel, idempotent, optionally detached -----------------------------------------
+def eval_progress_path(it_dir: str) -> str: return os.path.join(it_dir, "eval_progress.json")
+def eval_lock_path(it_dir: str) -> str: return os.path.join(it_dir, "evaluating.lock")
+
+
+def _score_file_current(task: Task, node_dir: str) -> dict | None:
+    """The cell's eval/score.json if it exists and was computed for the current artifact."""
+    v = read_json(os.path.join(node_dir, "eval", "score.json"))
+    if not v or "raw_score" not in v:
+        return None
+    art = os.path.join(node_dir, task["eval_program"])
+    h = artifact_hash(art)
+    if v.get("artifact_hash") is not None and v["artifact_hash"] != h:
+        return None
+    if v.get("artifact_hash") is None and h is not None and v.get("fail_class") == "no_artifact":
+        return None
+    return v
+
+
+def cells_needing_evaluation(task: Task, t: int, cells: list[str] | None = None) -> list[dict]:
+    p = read_json(pending_path(task.iteration_dir(t)))
+    if not p:
+        return []
+    out = []
+    for c in p["detail"]:
+        if cells and c["cell"] not in cells:
+            continue
+        if _score_file_current(task, c["node_dir"]) is None:
+            out.append(c)
+    return out
+
+
+def evaluate_cells(task: Task, t: int, cells: list[str] | None = None, parallelism: int | None = None,
+                   log=None) -> dict:
+    """Evaluate pending cells that lack a current score, ``parallelism`` at a time. Idempotent.
+
+    Writes ``eval_progress.json`` so callers can show progress while a slow evaluator runs.
+    """
+    it_dir = task.iteration_dir(t)
+    p = read_json(pending_path(it_dir))
+    if not p:
+        return {"total": 0, "done": 0, "evaluated": []}
+    todo = cells_needing_evaluation(task, t, cells)
+    total = len(p["detail"])
+    n = max(1, int(parallelism or task.data.get("eval_parallelism") or task.workers))
+    prog = {"iteration": t, "round": p["round"], "total": total, "done": total - len(todo), "todo": [c["cell"] for c in todo],
+            "in_progress": [], "started_at": now_iso(), "updated_at": now_iso(), "pid": os.getpid()}
+    atomic_write_json(eval_progress_path(it_dir), prog)
+    evaluated = []
+
+    def one(c):
+        prog["in_progress"].append(c["cell"]); atomic_write_json(eval_progress_path(it_dir), {**prog, "updated_at": now_iso()})
+        v = evaluate_node(task, c["node_dir"])
+        # stamp the artifact hash so a re-run knows this verdict is current
+        sf = os.path.join(c["node_dir"], "eval", "score.json")
+        rec = read_json(sf) or {}
+        rec["artifact_hash"] = artifact_hash(os.path.join(c["node_dir"], task["eval_program"]))
+        atomic_write_json(sf, rec)
+        return c["cell"], v
+
+    with cf.ThreadPoolExecutor(max_workers=n) as ex:
+        for cid, v in ex.map(one, todo):
+            evaluated.append({"cell": cid, "score": v["canonical"], "fail_class": v["fail_class"], "elapsed_sec": v["elapsed_sec"]})
+            prog["done"] += 1
+            prog["in_progress"] = [x for x in prog["in_progress"] if x != cid]
+            prog["todo"] = [x for x in prog["todo"] if x != cid]
+            atomic_write_json(eval_progress_path(it_dir), {**prog, "updated_at": now_iso()})
+            if log:
+                log("cell_evaluated", iteration=t, cell=cid, score=v["canonical"], fail_class=v["fail_class"])
+    return {"total": total, "done": prog["done"], "evaluated": evaluated}
+
+
+def evaluation_status(task: Task, t: int) -> dict:
+    """Is a detached evaluator running for this iteration's pending batch, and how far is it?"""
+    it_dir = task.iteration_dir(t)
+    lock = read_json(eval_lock_path(it_dir))
+    prog = read_json(eval_progress_path(it_dir)) or {}
+    p = read_json(pending_path(it_dir))
+    total = len(p["detail"]) if p else 0
+    remaining = len(cells_needing_evaluation(task, t)) if p else 0
+    running = False
+    if lock:
+        pid = lock.get("pid")
+        try:
+            os.kill(int(pid), 0)
+            running = True
+        except (OSError, TypeError, ValueError):
+            running = False
+        if not running:
+            try:
+                os.unlink(eval_lock_path(it_dir))
+            except OSError:
+                pass
+    return {"running": running, "pid": (lock or {}).get("pid"), "total": total, "done": total - remaining,
+            "remaining": remaining, "in_progress": prog.get("in_progress", []) if running else [],
+            "started_at": (lock or {}).get("started_at"), "log": os.path.join(it_dir, "eval_worker.log")}
+
+
+def start_background_evaluation(task: Task, t: int) -> dict:
+    """Spawn a detached ``dreamrsi evaluate --pending`` for this iteration; returns its status."""
+    it_dir = task.iteration_dir(t)
+    st = evaluation_status(task, t)
+    if st["running"] or st["remaining"] == 0:
+        return st
+    logf = open(os.path.join(it_dir, "eval_worker.log"), "a", encoding="utf-8")
+    cmd = [sys.executable, "-m", "dream_rsi", "--root", task.root, "evaluate", "--pending", "--iteration", str(t), "--worker-mode"]
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(__file__))) +
+           (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")}
+    proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, env=env,
+                            cwd=task.project_dir)
+    atomic_write_json(eval_lock_path(it_dir), {"pid": proc.pid, "started_at": now_iso(), "iteration": t})
+    time.sleep(0.2)
+    return evaluation_status(task, t)
+
+
+def evaluate_pending(task: Task, t: int, log=None, parallelism: int | None = None) -> dict:
+    """Evaluate what still needs it (parallel), then record every cell's node and advance the round."""
     it_dir = task.iteration_dir(t)
     p = read_json(pending_path(it_dir))
     if not p:
         raise RolloutError("no pending batch")
+    evaluate_cells(task, t, None, parallelism, log)
     tree = DiscoveryTree.load(tree_path(it_dir))
     rs = read_json(rstate_path(it_dir))
     round_no = int(p["round"])
@@ -219,14 +338,17 @@ def evaluate_pending(task: Task, t: int, log=None) -> dict:
             continue
         node_dir = c["node_dir"]
         parent = tree.get(cell_id(c["branch"], c["attempt"] - 1)) if c["attempt"] > 0 else None
-        # parent chain must exist unless this is a root cell (a failed parent is still recorded)
-        v = evaluate_node(task, node_dir)
+        v = _score_file_current(task, node_dir)
+        if v is None:   # should not happen after evaluate_cells; evaluate inline as a fallback
+            v = evaluate_node(task, node_dir)
+            v = {**v, "score": v["canonical"]}
+        v = {**v, "canonical": v.get("score")}
         node = Node(id=cid, branch=c["branch"], attempt=c["attempt"], parent_id=parent.id if parent else None,
                     seq=tree.next_seq(), round=round_no, created_at=now_iso(), score=v["canonical"],
                     raw_score=v["raw_score"], valid=bool(v["valid"]), evaluated=bool(v["evaluated"]),
                     fail_class=v["fail_class"], error=v["error"], metrics=v["metrics"],
                     artifact_hash=artifact_hash(os.path.join(node_dir, task["eval_program"])),
-                    agent_calls=1, cost={"eval_sec": v["elapsed_sec"]})
+                    agent_calls=1, cost={"eval_sec": v.get("elapsed_sec")})
         tree.add(node)
         results.append({"cell": cid, "score": node.score, "fail_class": node.fail_class})
     tree.save(tree_path(it_dir))
@@ -235,6 +357,11 @@ def evaluate_pending(task: Task, t: int, log=None) -> dict:
     rs["agent_calls"] = int(rs.get("agent_calls", 0)) + len(p["cells"])
     atomic_write_json(rstate_path(it_dir), rs)
     os.unlink(pending_path(it_dir))
+    for f in (eval_progress_path(it_dir), eval_lock_path(it_dir)):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
     if log:
         log("round_recorded", iteration=t, round=round_no, results=results, best=tree.best())
     return {"round": round_no, "results": results, "best": tree.best(), "agent_calls": rs["agent_calls"]}

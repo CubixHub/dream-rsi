@@ -15,6 +15,7 @@ DEFAULTS = {
     "eval_program": "solution.py",
     "evaluate": "python3 evaluate.py {node_dir}",
     "eval_timeout_sec": 300,
+    "eval_parallelism": None,        # concurrent evaluations (default: workers)
     "score_direction": "max",
     "score_scale": 1.0,
     "baseline_dir": "baseline",

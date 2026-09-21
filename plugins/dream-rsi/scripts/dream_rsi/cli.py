@@ -9,7 +9,7 @@ import sys
 
 from . import __version__
 from .config import Task, ConfigError, find_run_dir, RUN_DIRNAME, DEFAULTS
-from .state import State, log_event, now_iso
+from .state import State, log_event, now_iso, RunLock, LockHeld
 from .tree import atomic_write_json, read_json, DiscoveryTree
 from . import rollout as R
 from . import dream as D
@@ -45,8 +45,27 @@ def _logger(task: Task):
 
 
 # ------------------------------------------------------------------ step state machine
-def compute_step(task: Task, st: State, dry: bool, force: bool) -> dict:
-    """Advance deterministic work (unless dry) and return the next LLM action."""
+def compute_step(task: Task, st: State, dry: bool, force: bool, async_eval: bool = False) -> dict:
+    """Advance deterministic work (unless dry) and return the next LLM action.
+
+    ``async_eval``: never block on a slow evaluator — start it detached and return ``evaluating``.
+    Non-dry steps hold the run lock; a concurrent step returns ``busy`` instead of racing.
+    """
+    if dry:
+        return _compute_step(task, st, True, force, async_eval)
+    lock = RunLock(task.path("LOCK"), owner="step", ttl_sec=max(3600.0, float(task["eval_timeout_sec"]) * 4))
+    try:
+        lock.acquire()
+    except LockHeld as e:
+        return {"action": "busy", "owner": e.owner, "retry_after_sec": 5,
+                "message": "another dreamrsi step is advancing this run; wait a few seconds and call step again"}
+    try:
+        return _compute_step(task, st, False, force, async_eval)
+    finally:
+        lock.release()
+
+
+def _compute_step(task: Task, st: State, dry: bool, force: bool, async_eval: bool) -> dict:
     log = _logger(task)
     if st["phase"] == "idle":
         st.set(phase="explore", substep="round")
@@ -71,8 +90,18 @@ def compute_step(task: Task, st: State, dry: bool, force: bool) -> dict:
             if p:
                 if p["missing"] and not force:
                     return _spawn_discovery(task, st, t, p, waiting=True)
+                es = R.evaluation_status(task, t)
+                if es["running"]:
+                    return _evaluating(task, t, es)
                 if dry:
+                    if es["remaining"] > 0:
+                        return _evaluating(task, t, es, will_start=True)
                     return _spawn_discovery(task, st, t, p, waiting=False, dry=True)
+                if async_eval and es["remaining"] > 0:
+                    es = R.start_background_evaluation(task, t)
+                    st.set(substep="evaluating")
+                    log("evaluation_started", iteration=t, total=es["total"], remaining=es["remaining"], pid=es["pid"])
+                    return _evaluating(task, t, es)
                 out = R.evaluate_pending(task, t, log)
                 st.bump("agent_calls", len(p["cells"]))
                 st.set(substep="round")
@@ -169,6 +198,17 @@ def _advance_after_select(task: Task, st: State, t: int, sel=None):
         st.set(completed_iterations=completed, iteration=t + 1, phase="explore", substep="round", current_version=None)
 
 
+def _evaluating(task: Task, t: int, es: dict, will_start: bool = False) -> dict:
+    return {"action": "evaluating", "iteration": t, "running": es["running"], "will_start": will_start,
+            "done": es["done"], "total": es["total"], "remaining": es["remaining"], "in_progress": es["in_progress"],
+            "pid": es["pid"], "log": es["log"], "retry_after_sec": 30,
+            "message": ("A detached evaluator is scoring the finished attempts; call `dreamrsi step` again later "
+                        "(poll `dreamrsi status --brief` for progress). Nothing else to do until it finishes."
+                        if es["running"] else
+                        "Finished attempts still need evaluation; `dreamrsi step` will evaluate them (add --async to "
+                        "detach a background evaluator and return immediately).")}
+
+
 def _fallback_policy(task: Task, reason: str):
     hist = os.path.join(task.policies_dir(), "history")
     os.makedirs(hist, exist_ok=True)
@@ -230,6 +270,12 @@ def render_prompt(action: dict) -> str:
                          f"prompt = contents of {action.get('prompt_file')} ; it must write the module to {o}")
         lines.append("When the agent(s) have returned, run `dreamrsi step` and follow its next action.")
         return "\n".join(lines)
+    if a == "evaluating":
+        return (f"Dream-RSI iteration {action.get('iteration')}: evaluation in progress ({action.get('done')}/{action.get('total')} "
+                f"cells scored, in progress: {action.get('in_progress')}). Wait about {action.get('retry_after_sec', 30)} s "
+                f"(e.g. `sleep 30`), then run `dreamrsi step` again. Do not re-spawn agents and do not re-run evaluations yourself.")
+    if a == "busy":
+        return "Dream-RSI: another `dreamrsi step` is advancing the run right now. Wait 5 s and run `dreamrsi step` again."
     if a == "done":
         return "Dream-RSI run complete. Run `dreamrsi report` and summarize the result for the user."
     return f"Dream-RSI: {a} — {action.get('message', '')}. Run `dreamrsi step` to continue."
@@ -299,7 +345,8 @@ def cmd_step(args):
     if args.target is not None:
         st.set(target_iterations=int(args.target))
     try:
-        action = compute_step(task, st, dry=args.dry, force=args.force)
+        async_eval = bool(getattr(args, "async_eval", False)) or os.environ.get("DREAMRSI_ASYNC_EVAL") == "1"
+        action = compute_step(task, st, dry=args.dry, force=args.force, async_eval=async_eval)
     except Exception as e:  # noqa: BLE001
         st.set(last_error=f"{type(e).__name__}: {e}")
         raise
@@ -307,6 +354,28 @@ def cmd_step(args):
         print(render_prompt(action))
     else:
         print(json.dumps(action, indent=2, default=str))
+
+
+def cmd_evaluate(args):
+    task = _task(args)
+    st = State(task.state_file())
+    t = int(args.iteration or st["iteration"])
+    if args.detach:
+        es = R.start_background_evaluation(task, t)
+        print(json.dumps(es, indent=2))
+        return
+    it_dir = task.iteration_dir(t)
+    if args.worker_mode:
+        R.atomic_write_json(R.eval_lock_path(it_dir), {"pid": os.getpid(), "started_at": now_iso(), "iteration": t})
+    try:
+        out = R.evaluate_cells(task, t, args.cells or None, args.parallelism, _logger(task))
+    finally:
+        if args.worker_mode:
+            try:
+                os.unlink(R.eval_lock_path(it_dir))
+            except OSError:
+                pass
+    print(json.dumps(out, indent=2, default=str))
 
 
 def cmd_status(args):
@@ -435,7 +504,17 @@ def build_parser():
     s.add_argument("--force", action="store_true", help="evaluate a pending batch even if agents did not finish")
     s.add_argument("--format", choices=["json", "prompt"], default="json")
     s.add_argument("--target", type=int, help="set target_iterations")
+    s.add_argument("--async", dest="async_eval", action="store_true",
+                   help="never block on evaluation: detach a background evaluator and return action=evaluating")
     s.set_defaults(fn=cmd_step)
+
+    ev = sp.add_parser("evaluate", help="evaluate finished attempts of the pending batch (parallel, idempotent)")
+    ev.add_argument("cells", nargs="*", help="cell ids (default: all pending cells that need it)")
+    ev.add_argument("--pending", action="store_true", help="all pending cells needing evaluation")
+    ev.add_argument("--iteration", type=int); ev.add_argument("--parallelism", type=int)
+    ev.add_argument("--detach", action="store_true", help="run in a detached background process and return")
+    ev.add_argument("--worker-mode", dest="worker_mode", action="store_true", help=argparse.SUPPRESS)
+    ev.set_defaults(fn=cmd_evaluate)
 
     st = sp.add_parser("status"); st.add_argument("--brief", action="store_true"); st.set_defaults(fn=cmd_status)
     sp.add_parser("report").set_defaults(fn=cmd_report)

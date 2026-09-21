@@ -16,6 +16,9 @@ agent:
           ("Perform the Dream-RSI attempt described in <prompt_file>"); when all return, dreamrsi_step again;
         spawn_developer → one `dream-rsi-developer` subagent per output file ("Follow <prompt_file>; write the
           module to exactly <output_file>"); then dreamrsi_step;
+        evaluating → a detached evaluator is scoring finished attempts: wait retry_after_sec (`sleep 30`)
+          and call dreamrsi_step again; never re-run evaluations or re-dispatch agents;
+        busy → another step holds the run lock: wait 5 s and call again;
         done → dreamrsi_report and summarize (best vs baseline, selected versions, cost split). }
       No run yet → dreamrsi_init (from_example "toy-task" for a demo; worker "kimi-cli"). Fallback when you
       cannot run subagents: dreamrsi_run_start with worker "kimi-cli" and poll dreamrsi_run_status.

@@ -2,7 +2,8 @@
 
 ```
 loop:
-  r = `dreamrsi step`                          # JSON action
+  r = `dreamrsi step --async`                  # JSON action; --async = never block on evaluation
+                                               # (MCP tool dreamrsi_step is async unless block=true)
   spawn_discovery → for each r.cells[i]: Read r.cells[i].prompt_file;
                     Agent(subagent_type="dream-rsi:discovery-agent", model=r.model,
                           run_in_background=true, name="dream-w<b>-a<a>", prompt=<prompt text>)
@@ -12,6 +13,9 @@ loop:
                     Agent(subagent_type="dream-rsi:policy-developer", model=r.model,
                           run_in_background=true, prompt=<r.prompt_file text> + "Write to <output_file>")
                     — wait; continue loop
+  evaluating      → a detached evaluator is scoring finished attempts (done/total shown): wait
+                    retry_after_sec, then step again; never re-run evaluations or re-spawn agents
+  busy            → another step holds the run lock: wait 5 s, step again
   done            → `dreamrsi report`; summarize; `dreamrsi loop stop`
 ```
 

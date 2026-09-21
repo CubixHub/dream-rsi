@@ -138,6 +138,11 @@ milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) t
   derived from the installed `standard` preset).
 - **Claude Code loop does not self-continue** — hooks load at session start; start a new session after
   installing.
+- **`dreamrsi_step` timed out in my MCP client / evaluation takes many minutes** — fixed in 1.1.1: the MCP
+  `dreamrsi_step` (and `dreamrsi step --async`) never blocks on evaluation; it detaches an evaluator and returns
+  `action: evaluating` with `done/total`. Call it again after `retry_after_sec`. Evaluations run in parallel
+  (`eval_parallelism`, default = `workers`) and are idempotent, so nothing is ever scored twice. If an MCP call
+  did time out mid-evaluation on an older version, simply call `dreamrsi_step` again; it resumes.
 - **An attempt did not finish** — `dreamrsi step` reports `waiting=true` and lists the cells; re-spawn them,
   or `dreamrsi step --force` to record them as failures.
 

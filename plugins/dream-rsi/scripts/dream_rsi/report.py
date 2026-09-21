@@ -26,6 +26,12 @@ def brief(task: Task, st: State) -> str:
         p = read_json(pending_path(it_dir))
         if p:
             parts.append(f"Pending batch round {p['round']}: {p['cells']}.")
+            from .rollout import evaluation_status
+            es = evaluation_status(task, t)
+            if es["running"]:
+                parts.append(f"Evaluation running (pid {es['pid']}): {es['done']}/{es['total']} scored, in progress {es['in_progress']}.")
+            elif es["remaining"] and es["remaining"] < es["total"]:
+                parts.append(f"Evaluation: {es['done']}/{es['total']} scored, {es['remaining']} remaining.")
     ds = read_json(os.path.join(task.dream_dir(t), "dream_state.json"))
     if ds:
         vs = ", ".join(f"v{v['m']}={_f(v['V'])}" + ("(DQ)" if v.get("disqualified") else "") for v in ds["versions"])
