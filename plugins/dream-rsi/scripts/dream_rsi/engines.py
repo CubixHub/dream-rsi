@@ -1,5 +1,5 @@
 """Non-session engines for ``dreamrsi run``: ``mock`` (deterministic, offline) and ``headless``
-(one CLI worker process per attempt; worker = claude|codex|kimi|kimi-cli|dsh|custom, see workers.py).
+(one CLI worker process per attempt; worker = claude|codex|kimi|kimi-cli|dsh|agy|custom, see workers.py).
 
 The in-session engines (``subagents``/``teammates``/``workflow``) are performed by the harness's own
 agent following the action returned by ``dreamrsi step``; they need nothing here.
@@ -82,7 +82,7 @@ class HeadlessEngine:
         self.task = task
         a = task["agent"]
         self.worker = worker or a.get("worker") or "claude"
-        if self.worker not in ("claude", "codex", "kimi", "kimi-cli", "dsh", "custom"):
+        if self.worker not in ("claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"):
             raise WorkerError(f"unknown worker {self.worker!r}")
         if not worker_available(self.worker):
             raise WorkerError(f"worker {self.worker!r} is not on PATH")

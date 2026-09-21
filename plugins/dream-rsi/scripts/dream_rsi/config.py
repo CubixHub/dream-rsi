@@ -111,8 +111,8 @@ class Task:
             raise ConfigError(f"problem_file missing: {self.path(d['problem_file'])}")
         if d["agent"]["engine"] not in ("subagents", "teammates", "headless", "mock", "workflow"):
             raise ConfigError("agent.engine must be subagents|teammates|headless|mock|workflow")
-        if d["agent"].get("worker") not in (None, "claude", "codex", "kimi", "kimi-cli", "dsh", "custom"):
-            raise ConfigError("agent.worker must be claude|codex|kimi|kimi-cli|dsh|custom")
+        if d["agent"].get("worker") not in (None, "claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"):
+            raise ConfigError("agent.worker must be claude|codex|kimi|kimi-cli|dsh|agy|custom")
 
     # ---- accessors -------------------------------------------------------------
     def __getitem__(self, k):

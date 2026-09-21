@@ -504,7 +504,7 @@ def build_parser():
     a.add_argument("--workers", type=int); a.add_argument("--rounds", type=int); a.add_argument("--replay-rounds", dest="replay_rounds", type=int)
     a.add_argument("--revisions", type=int); a.add_argument("--score-direction", dest="score_direction", choices=["max", "min"])
     a.add_argument("--engine", choices=["subagents", "teammates", "headless", "mock", "workflow"]); a.add_argument("--model")
-    a.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "custom"])
+    a.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
     a.add_argument("--from-example", dest="from_example"); a.add_argument("--force", action="store_true")
     a.set_defaults(fn=cmd_init)
 
@@ -539,7 +539,7 @@ def build_parser():
 
     rn = sp.add_parser("run", help="run the loop with the mock or headless engine (no Claude session needed)")
     rn.add_argument("--iterations", type=int, default=1); rn.add_argument("--engine", choices=["mock", "headless"])
-    rn.add_argument("--model"); rn.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "custom"])
+    rn.add_argument("--model"); rn.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
     rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
     rn.add_argument("--quiet", action="store_true"); rn.set_defaults(fn=cmd_run)
 

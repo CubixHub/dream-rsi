@@ -1,6 +1,6 @@
-# Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI and DSH
+# Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI, DSH and Antigravity CLI
 
-**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.3.0 (main plugin) · 0.3.0 (Jev variant) · MIT
+**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.4.0 (main plugin) · 0.3.1 (Jev variant) · MIT
 
 An independent, native implementation of **Dream-RSI: Recursive Self-Improvement through Evolving Worlds**
 — the September 2026 paper from Google DeepMind, Google, the University of Maryland and the University
@@ -27,6 +27,7 @@ The loop runs natively inside the coding agent you already use:
 | **Kimi Code CLI** (`kimi`) | `bin/dreamrsi-install-harness kimi` | `kimi --agent dream-rsi-orchestrator "init the toy-task example and run 2 iterations"` |
 | **kimi-cli** (`~/.kimi`) | `bin/dreamrsi-install-harness kimi-cli` | `kimi-cli --agent-file ~/.kimi/agents/dream-rsi/agent.yaml` then ask for the same |
 | **DSH** web / tui / headless | `bin/dreamrsi-install-harness dsh` | pick **Dream-RSI mode** in the composer (web), or `dsh --profile headless "init the toy-task example and run 2 iterations"` |
+| **Antigravity CLI** (`agy`) | `bin/dreamrsi-install-harness agy` | `agy --agent dream-rsi-orchestrator` then "init the toy-task example and run 2 iterations" (or `dreamrsi run --engine headless --worker agy`) |
 | **Any shell** (no agent session) | nothing extra | `dreamrsi init --from-example toy-task --engine headless --worker codex && dreamrsi run --iterations 2` |
 
 > An agent must dream to recursively self-improve. History is the world it dreams in.
@@ -60,12 +61,12 @@ cd ~/dream-rsi/plugins/dream-rsi
 # Claude Code — the repo is a plugin marketplace
 claude plugin marketplace add ~/dream-rsi && claude plugin install dream-rsi@dream-rsi
 
-# Codex CLI, Kimi Code CLI, kimi-cli, DSH — one or several, or `all`
-./bin/dreamrsi-install-harness codex kimi kimi-cli dsh        # add --dry-run to preview
+# Codex CLI, Kimi Code CLI, kimi-cli, DSH, Antigravity CLI — one or several, or `all`
+./bin/dreamrsi-install-harness codex kimi kimi-cli dsh agy    # add --dry-run to preview
 ```
 
 Requirements: Python 3.10+ (no packages). Claude Code ≥ 2.1.178, Codex CLI ≥ 0.154, Kimi Code CLI ≥ 0.42,
-kimi-cli ≥ 1.39, DSH ≥ 0.1.5. The installer only touches config in your home directory, is idempotent
+kimi-cli ≥ 1.39, DSH ≥ 0.1.5, Antigravity CLI (`agy`) ≥ 1.2. The installer only touches config in your home directory, is idempotent
 (marker-delimited blocks), backs up every file it edits (`*.bak-dreamrsi-<timestamp>`), and
 `--uninstall` reverses it. Restart the harness after installing (hooks and MCP servers load at start).
 
@@ -120,7 +121,7 @@ Scores are canonical larger-is-better: set `score_direction: "min"` for lower-is
 | `grid.cold_start_margin` | extra roots in the cold-start grid so iteration-1 dreaming can discriminate policies (self-discovered) | 1 |
 | `selection.require_pressure_to_promote` | keep the incumbent when the winning challenger showed no branch/width/stop choice in any replay world (self-discovered) | false |
 | `agent.engine` | `subagents` (in-session), `teammates`, `workflow`, `headless`, `mock` | subagents |
-| `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `custom` | claude |
+| `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `agy`, `custom` | claude |
 | `agent.model` / `agent.developer_model` / `agent.worker_model` | models (Claude aliases for `claude`; native names for other workers) | sonnet |
 | `candidates_per_revision` | extension: parallel developer candidates per version | 1 |
 | `memory.honcho.enabled` | log milestones to a local Honcho | false |
@@ -198,15 +199,15 @@ plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
                              rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
-  integrations/{codex,kimi,kimi-cli,dsh}/       other harnesses
-  templates/ examples/toy-task/ tests/ (184 tests)
+  integrations/{codex,kimi,kimi-cli,dsh,agy}/   other harnesses
+  templates/ examples/toy-task/ tests/ (189 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 184 unit/integration tests, ~20 s, no network
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 189 unit/integration tests, ~20 s, no network
 cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```

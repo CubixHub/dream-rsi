@@ -184,3 +184,39 @@ class TestRunWorkerCustom(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBuildCommandAgy(unittest.TestCase):
+    """Antigravity CLI worker (v1.4.0)."""
+
+    def test_headless_json_no_permission_prompts(self):
+        cmd, kw = build_command("agy", "go", project_dir="/proj", node_dir="/proj/node",
+                                 model=None, max_turns=40, prompt_file="pf")
+        self.assertEqual(kw, {})
+        self.assertEqual(cmd[:3], ["agy", "-p", "go"])
+        self.assertEqual(cmd[cmd.index("--output-format") + 1], "json")
+        self.assertIn("--dangerously-skip-permissions", cmd)
+        self.assertEqual(cmd[cmd.index("--print-timeout") + 1], "0")
+        self.assertEqual(cmd[cmd.index("--add-dir") + 1], "/proj/node")
+        self.assertNotIn("--model", cmd)
+
+    def test_model_flag(self):
+        cmd, _ = build_command("agy", "go", project_dir="/proj", node_dir="/proj/node",
+                                model="gemini-3.8-flash-high", max_turns=40, prompt_file="pf")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-3.8-flash-high")
+
+    def test_result_parsing(self):
+        import json as _json
+        import os as _os
+        import tempfile as _tf
+        from unittest import mock
+        from dream_rsi.workers import run_worker
+        tmp = _tf.mkdtemp(prefix="dreamrsi-agy-")
+        pf = _os.path.join(tmp, "PROMPT.md"); open(pf, "w").write("hi")
+        fake = mock.Mock(returncode=0, stderr="", stdout=_json.dumps({"conversation_id": "c1", "status": "SUCCESS",
+                                                                        "response": "done\n", "num_turns": 3,
+                                                                        "usage": {"input_tokens": 10}}) + "\n")
+        with mock.patch("dream_rsi.workers.subprocess.run", return_value=fake):
+            r = run_worker("agy", pf, project_dir=tmp, node_dir=tmp, model=None, max_turns=1, timeout=5)
+        self.assertEqual(r["session_id"], "c1"); self.assertEqual(r["stop_reason"], "SUCCESS")
+        self.assertEqual(r["num_turns"], 3); self.assertEqual(r["result"], "done\n")

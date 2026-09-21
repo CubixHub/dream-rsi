@@ -1,6 +1,6 @@
 """Install the Dream-RSI integration into other harnesses (HARNESSES.md "Per-harness install").
 
-    dreamrsi-install-harness {codex|kimi|kimi-cli|dsh|claude|all} [--dry-run] [--uninstall]
+    dreamrsi-install-harness {codex|kimi|kimi-cli|dsh|agy|claude|all} [--dry-run] [--uninstall]
 
 Every edit is idempotent, marker-delimited where a file is shared, and backed up (``*.bak-dreamrsi-<ts>``)
 before the first modification. ``HOME`` is honoured so tests can run against a temporary home.
@@ -23,6 +23,7 @@ MCP_BIN = os.path.join(PLUGIN_ROOT, "bin", "dreamrsi-mcp")
 STOP_HOOK = os.path.join(PLUGIN_ROOT, "hooks", "scripts", "stop-hook.sh")
 SESSION_HOOK = os.path.join(PLUGIN_ROOT, "hooks", "scripts", "session-start.sh")
 KIMI_STOP_HOOK = os.path.join(INTEG, "kimi", "hooks", "stop-hook-kimi.sh")
+AGY_STOP_HOOK = os.path.join(INTEG, "agy", "hooks", "stop-hook-agy.sh")
 MARK_BEGIN = "# >>> dream-rsi >>>"
 MARK_END = "# <<< dream-rsi <<<"
 STANDARD_PRESET = "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-presets/presets/standard"
@@ -286,6 +287,40 @@ class Installer:
                 shutil.rmtree(skill_dst)
             shutil.copytree(SKILL_DIR, skill_dst)
 
+    def agy(self) -> None:
+        """Antigravity CLI: a plugin directory under the global customization root (``~/.gemini/config/plugins/``,
+        the same place ``agy plugin install`` copies to), plus the MCP server in the global ``mcp_config.json``."""
+        cfg_home = os.environ.get("AGY_CONFIG_HOME", os.path.join(self.home, ".gemini", "config"))
+        pdir = os.path.join(cfg_home, "plugins", "dream-rsi")
+        self.json_merge(os.path.join(cfg_home, "mcp_config.json"), ["mcpServers", "dream-rsi"],
+                        {"command": MCP_BIN, "args": [], "env": {}})
+        if self.uninstall:
+            self.remove(pdir)
+            return
+        self.write(os.path.join(pdir, "plugin.json"), json.dumps(
+            {"name": "dream-rsi", "description": "Dream-RSI: recursive self-improving exploration loop (arXiv:2609.14858)"}, indent=2) + "\n")
+        self.symlink(SKILL_DIR, os.path.join(pdir, "skills", "dream-rsi"))
+        self._variant_skill(os.path.join(pdir, "skills"))
+        adir = os.path.join(pdir, "agents")
+        with open(os.path.join(INTEG, "agy", "agents", "dream-rsi-orchestrator.md"), "r", encoding="utf-8") as f:
+            self.write(os.path.join(adir, "dream-rsi-orchestrator.md"), f.read())
+        # the two paper-prompt agents are the plugin's own agent files, re-labelled as agy subagents
+        for src, name, desc in (("discovery-agent.md", "dream-rsi-discovery",
+                                 "Dream-RSI discovery agent: one generation–evaluation attempt from an attempt PROMPT.md "
+                                 "(writes proposal.md, the artifact and AGENT_DONE in its node_dir)."),
+                                ("policy-developer.md", "dream-rsi-policy-developer",
+                                 "Dream-RSI policy-development agent: rewrites the exploration policy module from replay feedback "
+                                 "to exactly the output file it is given.")):
+            with open(os.path.join(PLUGIN_ROOT, "agents", src), "r", encoding="utf-8") as f:
+                text = f.read()
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
+            self.write(os.path.join(adir, name + ".md"),
+                       f"---\nname: {name}\ndescription: {desc}\nsubagent: true\n---\n{body.lstrip()}")
+        hooks = {"dream-rsi": {"Stop": [{"type": "command", "command": f"bash '{AGY_STOP_HOOK}'", "timeout": 60}]}}
+        self.write(os.path.join(pdir, "hooks.json"), json.dumps(hooks, indent=2) + "\n")
+        self.say("note: start the orchestrator with `agy --agent dream-rsi-orchestrator`; headless workers: "
+                 "`dreamrsi run --engine headless --worker agy`")
+
     def claude(self) -> None:
         repo = os.path.dirname(os.path.dirname(PLUGIN_ROOT))
         if self.uninstall:
@@ -308,11 +343,11 @@ class Installer:
 def main(argv=None) -> int:
     import argparse
     p = argparse.ArgumentParser(prog="dreamrsi-install-harness")
-    p.add_argument("targets", nargs="+", choices=["codex", "kimi", "kimi-cli", "dsh", "claude", "all"])
+    p.add_argument("targets", nargs="+", choices=["codex", "kimi", "kimi-cli", "dsh", "agy", "claude", "all"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--uninstall", action="store_true")
     a = p.parse_args(argv)
-    targets = ["codex", "kimi", "kimi-cli", "dsh", "claude"] if "all" in a.targets else a.targets
+    targets = ["codex", "kimi", "kimi-cli", "dsh", "agy", "claude"] if "all" in a.targets else a.targets
     Installer(dry_run=a.dry_run, uninstall=a.uninstall).run(targets)
     return 0
 
