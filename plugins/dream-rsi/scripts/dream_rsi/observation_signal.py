@@ -19,10 +19,15 @@ def probe_improved_vs_baseline(obs) -> bool:
 
 
 def branch_failed_hard(obs) -> bool:
-    """A single observation that is an environment-class failure with no score."""
-    return (not getattr(obs, "evaluated", False)) or (
-        getattr(obs, "fail_class", "ok") in HARD_FAIL_CLASSES and getattr(obs, "score", None) is None
-    )
+    """A single observation that is a hard (environment-class) failure with no score.
+
+    Self-discovered fix (2026-09-21 self-run, iter2 b01a01): an *unevaluated* observation used to count as
+    hard regardless of its ``fail_class``, contradicting ``REPAIRABLE_FAIL_CLASSES`` (``no_artifact`` is
+    repairable) and treating ``duplicate``/``screened`` nodes (saturation signals, not failures) as hard, so
+    two such rounds could permanently close a branch under the baseline policy's streak rule.
+    """
+    fc = getattr(obs, "fail_class", "ok")
+    return fc in HARD_FAIL_CLASSES and getattr(obs, "score", None) is None
 
 
 def branch_promising(observations, baseline=None, min_valid=1) -> bool:

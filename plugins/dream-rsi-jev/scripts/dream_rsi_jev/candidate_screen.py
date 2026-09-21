@@ -20,7 +20,7 @@ def screen_candidate(task, t: int, m: int, source: str) -> dict | None:
     f = feature(task, "candidate_screen")
     client = get_client(task, jev_config(task))
     try:
-        ans = client.ask({"policy_source": clip_text(source, 16000)}, {k: noul(v) for k, v in CHECKS.items()})
+        ans = client.ask({"policy_source": clip_text(source, 16000)}, {k: noul(v) for k, v in CHECKS.items()}, feature="candidate_screen")
     except JevError as e:
         return {"reject": False, "notes": [f"jev candidate screen unavailable: {e}"]}
     thr = float(f.get("reject_threshold", 0.85))

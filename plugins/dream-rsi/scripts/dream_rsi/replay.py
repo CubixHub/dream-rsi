@@ -28,8 +28,12 @@ def replay_world(policy_source: str, tree: DiscoveryTree, workers: int, round_li
     best = r.get("best")
     V = replay_score(best, n, k, weights)
     batches = r.get("batches", [])
+    trail = r.get("trail", [])
+    # selection pressure: did the policy ever have more legal candidates than it could open in one round?
+    pressure_rounds = sum(1 for t in trail if int(t.get("legal_before", 0)) > int(t.get("workers", workers)))
     return {
         "status": "ok", "V": V, "best": best, "revealed_n": n, "rounds": k, "revealed": r["revealed"],
+        "had_selection_pressure": pressure_rounds > 0, "pressure_rounds": pressure_rounds,
         "batches": batches, "trail": r.get("trail", []), "curve": r.get("curve", []),
         "stop_reason": r.get("stop_reason"), "world_size": world_size, "world_best": world_best,
         "auc": curve_auc(r.get("curve", []), world_size, baseline_score, world_best),

@@ -208,3 +208,39 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSelfDiscoveredImprovements(unittest.TestCase):
+    def test_judge_confidence_weighting_records_both_composites(self):
+        tmp = tempfile.mkdtemp(prefix="jev-judge2-")
+        root = os.path.join(tmp, ".dream-rsi")
+        subprocess.run([JEV, "--root", root, "init", "--from-example", "jev-judge-task", "--engine", "mock"],
+                       check=True, capture_output=True, env={**os.environ, "DREAMRSI_JEV_MOCK": "1"})
+        v = read_json(os.path.join(root, "baseline", "eval", "score.json"))
+        j = v["metrics"]["jev"]["judge"]
+        self.assertIn("composite_unweighted", j); self.assertEqual(j["confidence_floor"], 0.35)
+        for d in j["dimensions"].values():
+            self.assertLessEqual(d["effective_weight"], d["weight"]); self.assertGreaterEqual(d["effective_weight"], 0.35 * d["weight"] - 1e-9)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_diagnosis_skips_single_round_worlds_and_ledger_logged(self):
+        tmp = tempfile.mkdtemp(prefix="jev-diag-")
+        root = _init_toy(tmp, workers=2, rounds=1, revisions=2)      # 1-round worlds (3 roots, W=2 -> 2 rounds actually)
+        _set(root, ["jev", "features", "diagnosis", "min_rounds"], 5)
+        subprocess.run([DREAMRSI, "--root", root, "run", "--engine", "mock", "--iterations", "1", "--quiet"],
+                       check=True, capture_output=True, env={**os.environ, "DREAMRSI_JEV_MOCK": "1"})
+        fb = open(os.path.join(root, "dreams", "iter_0001", "v0", "feedback.md")).read()
+        self.assertIn("skipped:", fb)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_triage_provenance_field(self):
+        tmp = tempfile.mkdtemp(prefix="jev-prov-")
+        root = _init_toy(tmp)
+        r = json.loads(subprocess.run([DREAMRSI, "--root", root, "step"], capture_output=True, text=True).stdout)
+        cell = r["cells"][0]
+        open(os.path.join(cell["node_dir"], "solution.py"), "w").write("raise RuntimeError('boom')\n")
+        open(os.path.join(cell["node_dir"], "proposal.md"), "w").write("# x\n\nsomething new\n")
+        _set(root, ["jev", "features", "speculative", "enabled"], False)
+        v = evaluate_node(Task.load(root), cell["node_dir"])
+        self.assertEqual(v["metrics"]["jev"]["failure"]["harness_fail_class"], "runtime")
+        shutil.rmtree(tmp, ignore_errors=True)

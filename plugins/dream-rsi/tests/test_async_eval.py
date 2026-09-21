@@ -87,3 +87,43 @@ class TestAsyncEvaluation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSelfDiscoveredImprovements(unittest.TestCase):
+    """Improvements found by the 2026-09-21 self-run (see docs/SELF-RUN-2026-09-21.md)."""
+
+    def test_cold_start_margin_widens_fallback_grid(self):
+        from dream_rsi.config import Task
+        tmp = tempfile.mkdtemp(prefix="dreamrsi-cs-")
+        root = os.path.join(tmp, ".dream-rsi")
+        subprocess.run([DREAMRSI, "--root", root, "init", "--from-example", "toy-task", "--engine", "mock",
+                        "--workers", "3", "--rounds", "1"], capture_output=True, check=True)
+        t = Task.load(root)
+        self.assertEqual(t.fallback_branch_count, 4)          # workers + cold_start_margin(1)
+        p = os.path.join(root, "task.json"); d = json.load(open(p)); d["grid"] = {"cold_start_margin": 0}; json.dump(d, open(p, "w"))
+        self.assertEqual(Task.load(root).fallback_branch_count, 3)
+
+    def test_replay_reports_selection_pressure(self):
+        import sys as _s
+        _s.path.insert(0, os.path.join(PLUGIN, "scripts"))
+        from dream_rsi.tree import DiscoveryTree, Grid, Node, cell_id
+        from dream_rsi.replay import replay_world
+        from dream_rsi.scoring import ReplayWeights
+        src = open(os.path.join(PLUGIN, "templates", "policy_baseline.py")).read()
+        # 4 roots, W=3: round 1 must choose 3 of 4 -> pressure; W=4: forced -> none
+        nodes = [Node(id=cell_id(b, 0), branch=b, attempt=0, parent_id=None, seq=b, round=1, score=1.0 + b, valid=True,
+                      evaluated=True, fail_class="ok") for b in range(4)]
+        tree = DiscoveryTree(1, Grid(4, 0), nodes)
+        r3 = replay_world(src, tree, 3, 8, 0.5, {}, ReplayWeights())
+        r4 = replay_world(src, tree, 4, 8, 0.5, {}, ReplayWeights())
+        self.assertTrue(r3["had_selection_pressure"]); self.assertGreaterEqual(r3["pressure_rounds"], 1)
+        self.assertFalse(r4["had_selection_pressure"])
+
+    def test_branch_failed_hard_ignores_repairable_and_saturation_classes(self):
+        from types import SimpleNamespace as O
+        from dream_rsi.observation_signal import branch_failed_hard
+        self.assertFalse(branch_failed_hard(O(evaluated=False, fail_class="no_artifact", score=None)))
+        self.assertFalse(branch_failed_hard(O(evaluated=False, fail_class="duplicate", score=None)))
+        self.assertFalse(branch_failed_hard(O(evaluated=True, fail_class="runtime", score=None)))
+        self.assertTrue(branch_failed_hard(O(evaluated=True, fail_class="env", score=None)))
+        self.assertFalse(branch_failed_hard(O(evaluated=True, fail_class="ok", score=1.0)))

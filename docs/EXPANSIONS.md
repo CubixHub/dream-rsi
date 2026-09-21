@@ -292,6 +292,31 @@ is invariant to `score_scale` under `relative`.
 
 ---
 
+## E19. Retest of evidence-free-tied candidates (P1, from the self-run)
+
+When `selection.json.contention.evidence_free_tie` is true, the next dream cycle re-evaluates the recorded
+`retest_recommended` versions (archived under `policies/history/`) against the new worlds alongside v0,
+under `selection.retest_on_no_pressure` (default false) and `selection.max_retest` (1). Zero agent calls.
+Acceptance: a candidate that tied at iteration 1 and wins at iteration 2's worlds is selected there.
+
+## E20. Repairability-aware `branch_promising` (P2, from the self-run)
+
+Pass optional `repairable_p` (from `metrics.jev.failure`) into `branch_promising`; a branch whose last
+failure is judged repairable (p ≥ 0.5, confidence-gated) stays promising. Fallback to today's behaviour when
+absent. Acceptance: unit test with a synthetic trajectory.
+
+## E21. Confidence for yes/no judgments (P2, from the self-run)
+
+Noul answers carry no confidence. For irreversible decisions (duplicate skip, speculative skip) use a
+2-level Score ("no"/"yes") so the answer has a real confidence, and gate skips on it (`skip_min_confidence`,
+0.5). Acceptance: below-threshold answers never skip; recorded fields carry the confidence.
+
+## E22. Bounded retry of infrastructure-only worker failures (P3, from the self-run)
+
+`agent.worker_retries` (default 0 until evidence justifies 1): retry `run_worker` only when the process
+itself failed (timeout / not found) and no success marker exists, same prompt, no failure hint. Acceptance:
+a simulated timeout followed by success records one node, not a `no_artifact`.
+
 ## Suggested order
 
 E1 → E3 → E4 → E2 (this is the cooperative-harness feature end to end), then E13 and E18 (safety for

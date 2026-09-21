@@ -189,6 +189,7 @@ class Question:
 
     # ---- transitions ------------------------------------------------------------
     def _probe_replay(self, batch, on_reveal):
+        legal = self.legal_actions()
         revealed = []
         for c in batch:
             node = self._tree.get(c)
@@ -200,7 +201,8 @@ class Question:
         self._batches.append(list(batch))
         self._trail.append({"round": self._rounds, "batch": list(batch),
                             "revealed": [o.cell_id for o in revealed],
-                            "best_after": self.best_so_far})
+                            "best_after": self.best_so_far,
+                            "legal_before": len(legal), "workers": self._W})
         for o in revealed:
             if on_reveal is not None:
                 on_reveal(o)

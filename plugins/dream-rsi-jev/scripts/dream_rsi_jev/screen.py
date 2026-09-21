@@ -70,7 +70,7 @@ def _novelty(task, node_dir: str) -> dict | None:
         "repeat": noul("Is `this_proposal` essentially a repeat or a renamed variant of one of `prior_proposals` (same mechanism, no new idea, not a targeted fix of a specific bug)?"),
         "mechanism": choice("Which category best describes the main mechanism of `this_proposal` relative to the prior attempts?",
                             dict(f["taxonomy"])),
-    })
+    }, feature="novelty")
     rep = answers["repeat"]["noul"]
     mech = answers["mechanism"]
     rec = {"novelty_p": round(1.0 - rep, 4), "repeat_p": rep, "mechanism": mech["choice"],
@@ -99,7 +99,7 @@ def _speculative(task, node_dir: str) -> dict | None:
              "this_attempt": {"proposal": prop, "artifact_excerpt": art}}
     answers = client.ask(state, {
         "beats_parent": score("How likely is `this_attempt` to score strictly better than `parent` under the task's evaluator?", BEATS_LEVELS),
-    })
+    }, feature="speculative")
     a = answers["beats_parent"]
     p = expected_unit(a)
     rec = {"p_beats_parent": round(p, 4) if p is not None else None, "confidence": a.get("confidence"),

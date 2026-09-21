@@ -141,7 +141,9 @@ dreamrsi-jev toggle screening off                      # feature 6 off for an A/
 
 The Jev API (`POST https://api.typesafe.ai/v1/systemone`, bearer key, `jev-latest`), how each feature
 uses it, rubric authoring and configuration: [plugins/dream-rsi-jev/README.md](plugins/dream-rsi-jev/README.md).
-Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md).
+Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The system was also run **on itself**
+(propose improvements to Dream-RSI + Jev, judged by Jev): twelve grounded proposals, six implemented —
+[docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
 
 ## Honcho (optional)
 

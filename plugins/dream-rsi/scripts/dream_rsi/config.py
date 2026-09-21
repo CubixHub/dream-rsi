@@ -30,7 +30,11 @@ DEFAULTS = {
     "pareto_lambda": 0.5,
     "selection": {"metric": "eq1"},
     "grid": {"hard_max_branch_count": 8, "hard_max_refine_count": 8,
-             "fallback_branch_count": None, "fallback_refine_count": None},
+             "fallback_branch_count": None, "fallback_refine_count": None,
+             # PAPER-GAP / self-discovered (2026-09-21 self-run, iter1 b01a00 + iter2 b00a00): a cold-start grid with
+             # branch_count == workers gives every policy the same forced batches, so iteration-1 dreaming can never
+             # discriminate versions. One extra root creates real selection pressure at the cost of one agent call.
+             "cold_start_margin": 1},
     "policy_config": {},
     "policy_limits": {"wall_sec": 30, "cpu_sec": 20, "mem_mb": 512},
     "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet",
@@ -133,7 +137,10 @@ class Task:
     @property
     def fallback_branch_count(self) -> int:
         v = self.data["grid"].get("fallback_branch_count")
-        return int(v) if v else min(self.workers, int(self.data["grid"]["hard_max_branch_count"]))
+        if v:
+            return int(v)
+        margin = int(self.data["grid"].get("cold_start_margin", 1) or 0)
+        return min(self.workers + margin, int(self.data["grid"]["hard_max_branch_count"]))
 
     @property
     def fallback_refine_count(self) -> int:

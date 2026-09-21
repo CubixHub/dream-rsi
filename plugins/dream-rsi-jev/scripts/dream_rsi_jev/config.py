@@ -28,9 +28,11 @@ DEFAULTS = {
                                  "hybrid": "combines two or more previously tried mechanisms",
                                  "other": "none of the above"}},
         # 3. Jev rubric evaluator (used via task.json evaluate = dreamrsi-jev-judge …)
-        "judge": {"rubric": "rubric.json"},
+        # self-discovered (iter1 b02a00): weight each dimension by its answer confidence; floor keeps a coin-flip dimension in play
+        "judge": {"rubric": "rubric.json", "confidence_floor": 0.35},
         # 4. replay-trajectory diagnosis for the developer (feedback)
-        "diagnosis": {"enabled": True},
+        # self-discovered (iter1 b02a01): the five diagnoses need a multi-round trajectory; skip the call otherwise
+        "diagnosis": {"enabled": True, "min_rounds": 2},
         # 5. candidate policy pre-screen
         "candidate_screen": {"enabled": True, "mode": "warn", "reject_threshold": 0.85},
         # 6. speculative pre-evaluation screening (defaulted ON, toggle with `dreamrsi-jev toggle screening off`)
