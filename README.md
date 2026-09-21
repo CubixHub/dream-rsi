@@ -151,7 +151,7 @@ plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh}/       other harnesses
   templates/ examples/toy-task/ tests/ (172 tests)
-docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · TASKS.md · the paper
+docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
