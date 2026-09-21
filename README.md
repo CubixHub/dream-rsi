@@ -1,99 +1,168 @@
-# Dream-RSI for Claude Code
+# Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI and DSH
 
-A native Claude Code plugin that runs the **Dream-RSI** loop — *Recursive Self-Improvement through
-Evolving Worlds* (Zheng et al., Google · Google DeepMind · UMD · UVA, Sep 2026,
-[arXiv:2609.14858](https://arxiv.org/abs/2609.14858), [dream-rsi.com](https://www.dream-rsi.com)) —
-inside any Claude Code session, using Claude Code's own agents, hooks, agent teams and workflows.
+Runs the **Dream-RSI** loop — *Recursive Self-Improvement through Evolving Worlds* (Zheng et al.,
+Google · Google DeepMind · UMD · UVA, Sep 2026, [arXiv:2609.14858](https://arxiv.org/abs/2609.14858),
+[dream-rsi.com](https://www.dream-rsi.com)) — natively inside the coding agent you already use:
+
+| Harness | Install | Start |
+|---|---|---|
+| **Claude Code** | `claude plugin marketplace add <repo> && claude plugin install dream-rsi@dream-rsi` | `/dream-rsi:init --from-example toy-task` → `/dream-rsi:run --iterations 2` |
+| **Codex CLI** | `bin/dreamrsi-install-harness codex` | `/prompts:dream-rsi-init EXAMPLE=toy-task` → `/prompts:dream-rsi-run ITERATIONS=2` |
+| **Kimi Code CLI** (`kimi`) | `bin/dreamrsi-install-harness kimi` | `kimi --agent dream-rsi-orchestrator "init the toy-task example and run 2 iterations"` |
+| **kimi-cli** (`~/.kimi`) | `bin/dreamrsi-install-harness kimi-cli` | `kimi-cli --agent-file ~/.kimi/agents/dream-rsi/agent.yaml` then ask for the same |
+| **DSH** web / tui / headless | `bin/dreamrsi-install-harness dsh` | pick **Dream-RSI mode** in the composer (web), or `dsh --profile headless "init the toy-task example and run 2 iterations"` |
+| **Any shell** (no agent session) | nothing extra | `dreamrsi init --from-example toy-task --engine headless --worker codex && dreamrsi run --iterations 2` |
 
 > An agent must dream to recursively self-improve. History is the world it dreams in.
 
-**What it does.** A coding agent explores a search space in parallel branches; every attempt becomes a
-node of a *discovery tree* (workspace, artifact, evaluator verdict, score). The frozen tree is a
-*replay simulator*: alternative exploration policies can be re-run against it at zero cost. A
+## What it does
+
+A coding agent explores a search space in parallel branches; every attempt becomes a node of a
+**discovery tree** (workspace, artifact, evaluator verdict, score). The frozen tree is a **replay
+simulator**: alternative exploration policies can be re-run against it at zero cost. A
 policy-development agent rewrites the executable exploration policy from that replay feedback, the best
 version by Equation 1 is redeployed for the next online round, and the pool of worlds grows. The coding
-agent is never retrained — only the exploration policy improves.
+agent is never retrained; only the *exploration policy* improves.
+
+```
+online explore ──► freeze tree (world) ──► dream: replay v0..vM over all worlds ──► select ──► redeploy
+ (W parallel                                 (zero agent calls; policy-developer          (argmax Eq. 1,
+  discovery agents)                           rewrites policy.py between versions)         incumbent included)
+```
+
+Everything deterministic (trees, evaluation, replay, Equation 1, selection, state) is a stdlib-Python CLI,
+`dreamrsi`. Everything that needs an LLM (discovery attempts, policy rewriting) is done by *your*
+harness's own agents. `dreamrsi step` returns exactly one action at a time — `spawn_discovery`,
+`spawn_developer`, or `done` — so any agent can drive it.
 
 ## Install
 
 ```bash
-# Claude Code (plugin)
-claude plugin marketplace add ~/dream-rsi        # this repo is a local marketplace
-claude plugin install dream-rsi@dream-rsi
-# Codex CLI, Kimi Code CLI, kimi-cli, DSH (web / tui / headless)
-~/dream-rsi/plugins/dream-rsi/bin/dreamrsi-install-harness all      # or: codex | kimi | kimi-cli | dsh
+git clone https://github.com/CubixHub/dream-rsi ~/dream-rsi
+cd ~/dream-rsi/plugins/dream-rsi
+
+# Claude Code — the repo is a plugin marketplace
+claude plugin marketplace add ~/dream-rsi && claude plugin install dream-rsi@dream-rsi
+
+# Codex CLI, Kimi Code CLI, kimi-cli, DSH — one or several, or `all`
+./bin/dreamrsi-install-harness codex kimi kimi-cli dsh        # add --dry-run to preview
 ```
 
-Requirements: Python 3.10+ (stdlib only). Claude Code ≥ 2.1.178 for the plugin; Codex CLI ≥ 0.154,
-Kimi Code CLI ≥ 0.42, kimi-cli ≥ 1.39, DSH ≥ 0.1.5 for the other integrations.
+Requirements: Python 3.10+ (no packages). Claude Code ≥ 2.1.178, Codex CLI ≥ 0.154, Kimi Code CLI ≥ 0.42,
+kimi-cli ≥ 1.39, DSH ≥ 0.1.5. The installer only touches config in your home directory, is idempotent
+(marker-delimited blocks), backs up every file it edits (`*.bak-dreamrsi-<timestamp>`), and
+`--uninstall` reverses it. Restart the harness after installing (hooks and MCP servers load at start).
 
-## Harnesses
+What each install adds:
 
-The loop is harness-agnostic: state is files in `.dream-rsi/`, deterministic work is `dreamrsi step`,
-and the `dream-rsi` **MCP server** (`dreamrsi_step`, `dreamrsi_status`, `dreamrsi_report`,
-`dreamrsi_run_start`, …) exposes it as native tools everywhere. See [docs/HARNESSES.md](docs/HARNESSES.md).
+| Harness | Added |
+|---|---|
+| Claude Code | slash commands `/dream-rsi:{init,run,explore,dream,step,status,report,cancel,help}`, agents `dream-rsi:discovery-agent` and `dream-rsi:policy-developer`, the `dream-rsi` skill, Stop/SessionStart/PreCompact hooks, `dreamrsi` on PATH |
+| Codex CLI | `/prompts:dream-rsi-{run,init,status,report,cancel}`, the `dream-rsi` skill, the `dream-rsi` MCP server in `~/.codex/config.toml`, Stop + SessionStart hooks in `~/.codex/hooks.json` (trust them once via `/hooks`) |
+| Kimi Code CLI | `/skill:dream-rsi`, agents `dream-rsi-orchestrator`, `dream-rsi-discovery`, `dream-rsi-policy-developer` in `~/.kimi-code/agents/`, MCP server in `~/.kimi-code/mcp.json`, `[[hooks]] Stop` in `~/.kimi-code/config.toml` |
+| kimi-cli | `~/.kimi/agents/dream-rsi/agent.yaml` (orchestrator with `dream-rsi-discovery` / `dream-rsi-developer` subagents), MCP server in `~/.kimi/mcp.json` |
+| DSH | **Dream-RSI mode** agent preset (`~/.dsh/.agent-presets/dream-rsi/`), the `dream-rsi` skill, the MCP server in the `web`, `dsh-tui` and `headless` profiles |
 
-| Harness | Native surface | Parallel discovery agents | Keep-going |
-|---|---|---|---|
-| Claude Code | `/dream-rsi:*` commands, skill, agents, Stop hook | Agent tool subagents / teammates / Workflow | Stop hook |
-| Codex CLI | `/prompts:dream-rsi-run` (+init/status/report/cancel), skill, MCP tools, hooks | `codex exec` workers via `dreamrsi_run_start` | Stop hook (`decision: block`) |
-| Kimi Code CLI | `/skill:dream-rsi`, `kimi --agent dream-rsi-orchestrator`, MCP tools | `dream-rsi-discovery` / `dream-rsi-policy-developer` sub-agents or `kimi -p` workers | `[[hooks]] Stop` |
-| kimi-cli | `kimi-cli --agent-file ~/.kimi/agents/dream-rsi/agent.yaml`, MCP tools | `dream-rsi-discovery` / `dream-rsi-developer` subagents or `kimi-cli --print` workers | loop driven by `dreamrsi run` |
-| DSH web / tui / headless | "Dream-RSI mode" agent preset, `dream-rsi` skill, MCP tools in all three profiles | `subagent` tool or `dsh --profile headless` workers | `ralph` tool / `dreamrsi_run_start` |
+## Quick start (all harnesses)
 
-Headless from any shell: `dreamrsi run --engine headless --worker codex|kimi|kimi-cli|dsh|claude --iterations N`.
+1. **Init** a run in your project. Demo: the bundled `toy-task` (black-box hill-climb to a hidden
+   vector). Claude: `/dream-rsi:init --from-example toy-task`; Codex: `/prompts:dream-rsi-init EXAMPLE=toy-task`;
+   Kimi/DSH: ask the orchestrator agent to init the toy-task example; shell: `dreamrsi init --from-example toy-task`.
+2. **Run** N iterations. Claude: `/dream-rsi:run --iterations 2`; Codex: `/prompts:dream-rsi-run ITERATIONS=2`;
+   Kimi/DSH: ask the agent to run 2 iterations; shell: `dreamrsi run --engine headless --worker <harness> --iterations 2`.
+3. **Watch / read**: `dreamrsi status --brief`, `dreamrsi report` (or `/dream-rsi:status`, `/dream-rsi:report`,
+   `/prompts:dream-rsi-status`, the `dreamrsi_status` / `dreamrsi_report` MCP tools).
 
-## Honcho
-
-Off by default. Set `task.json: memory.honcho.enabled = true` (or `DREAMRSI_HONCHO=1`) and the loop posts
-one message per milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) to the local
-Honcho (workspace `infra`, session `dream-rsi-<task>`, peer = `memory.honcho.peer`). Fail-open.
-
-## Quick start
-
-```
-/dream-rsi:init --from-example toy-task      # scaffold .dream-rsi/ with a demo task
-/dream-rsi:run --iterations 2                # online explore → freeze → dream → select, ×2
-/dream-rsi:report
-```
-
-Offline (no session): `dreamrsi selftest` · `dreamrsi run --engine mock --iterations 2` ·
-`dreamrsi run --engine headless --iterations 1` (uses `claude -p` workers).
+The loop keeps going by itself: Claude Code and Codex via a Stop hook, Kimi Code via a `Stop` hook, DSH via
+the `ralph` tool, and the shell runner drives itself. `/dream-rsi:cancel` (or `dreamrsi cancel`) disarms it;
+the run state stays on disk and resumes from the same point.
 
 ## Your own task
 
-`/dream-rsi:init`, then fill in `.dream-rsi/`:
+`.dream-rsi/` needs three things (paper §3: fixed discovery agent, fixed evaluator, programmable policy):
 
-| file | role (paper §3) |
+| File | Role |
 |---|---|
-| `problem.md` | statement the *discovery agent* reads: artifact to write, constraints, scoring |
-| `evaluate.py` (any command) | the fixed *evaluator*: writes `{node_dir}/eval/score.json` = `{"score", "valid", "fail_class", "error", "metrics"}` |
-| `baseline/<eval_program>` | the workspace every branch is opened from |
-| `policies/policy.py` | the *exploration policy* (starts as the paper's parallel-refine baseline) |
-| `task.json` | W, K1, K2, M, β1, β2, grid caps, models, engine, score direction/scale |
+| `problem.md` | what the discovery agent reads: the problem, the artifact to write (`eval_program`), how it is scored, rules |
+| `evaluate.py` (any command, see `task.json: evaluate`) | the evaluator. Given `{node_dir}`, write `{node_dir}/eval/score.json` = `{"score": number\|null, "valid": bool, "fail_class": "ok\|compile\|runtime\|timeout\|invalid\|env", "error": str\|null, "metrics": {}}` |
+| `baseline/<eval_program>` | the starting artifact every branch is opened from (+ optional `baseline/proposal.md`) |
+| `policies/policy.py` | the exploration policy; starts as the paper's parallel-refine baseline and is rewritten by the loop |
 
-## How it maps to Claude Code
+Scores are canonical larger-is-better: set `score_direction: "min"` for lower-is-better metrics and
+`score_scale` so canonical scores are O(1) (Equation 1's β defaults assume that).
 
-| Dream-RSI | Claude Code |
-|---|---|
-| orchestration layer | `dreamrsi step` CLI (deterministic state machine) driven by the main session |
-| discovery agent | `dream-rsi:discovery-agent` subagents, W per round in one message (or teammates / Workflow / `claude -p`) |
-| replay simulator + Eq. 1 | pure Python, sandboxed policy execution, prefix-observable by construction |
-| policy-development agent | `dream-rsi:policy-developer` subagent with the paper's Appendix B.2 prompt + replay feedback |
-| "keep going" | `Stop` hook re-injects the next action while the loop is armed; `SessionStart`/`PreCompact` re-inject state |
+### `task.json` knobs
 
-Docs: [docs/DESIGN.md](docs/DESIGN.md) · [docs/SPEC.md](docs/SPEC.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
-[docs/TASKS.md](docs/TASKS.md). The paper is in `docs/Dream-RSI.pdf`.
+| Key | Meaning (paper symbol) | Default |
+|---|---|---|
+| `workers` | parallel attempts per round (W) | 4 |
+| `rounds_k1` / `replay_rounds_k2` | online / replay decision rounds (K1 / K2) | 8 / 8 |
+| `revisions_m` | policy versions per dreaming round incl. incumbent (M) | 3 |
+| `beta1`, `beta2` | Equation 1 cost and parallelism weights | 0.01 / 0.005 |
+| `beta_sweep`, `pareto_lambda`, `selection.metric` | App. B.2 beta sweep feedback; `eq1` or `pareto` selection | … |
+| `grid.hard_max_branch_count` / `hard_max_refine_count` | caps for `plan_grid` | 8 / 8 |
+| `agent.engine` | `subagents` (in-session), `teammates`, `workflow`, `headless`, `mock` | subagents |
+| `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `custom` | claude |
+| `agent.model` / `agent.developer_model` / `agent.worker_model` | models (Claude aliases for `claude`; native names for other workers) | sonnet |
+| `candidates_per_revision` | extension: parallel developer candidates per version | 1 |
+| `memory.honcho.enabled` | log milestones to a local Honcho | false |
+
+## CLI and MCP reference
+
+```
+dreamrsi init [--from-example toy-task] [--workers W] [--rounds K1] [--revisions M] [--engine ..] [--worker ..]
+dreamrsi step [--dry] [--force] [--format json|prompt]   # advance; print the next LLM action
+dreamrsi run --engine headless|mock --worker <harness> --iterations N
+dreamrsi status [--brief] | report | cancel | loop start|stop|status | replay --policy F --world iter_0001
+dreamrsi selftest | mcp
+```
+
+MCP server `bin/dreamrsi-mcp` (stdio) tools: `dreamrsi_init`, `dreamrsi_step`, `dreamrsi_status`,
+`dreamrsi_report`, `dreamrsi_replay`, `dreamrsi_loop`, `dreamrsi_run_start`, `dreamrsi_run_status`,
+`dreamrsi_protocol`. All accept `project_dir` (or `root` = the `.dream-rsi` path).
+
+## Honcho (optional)
+
+Off by default. With `memory.honcho.enabled: true` (or `DREAMRSI_HONCHO=1`) the loop posts one message per
+milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) to a local Honcho
+(workspace `infra`, session `dream-rsi-<task>`, peer `memory.honcho.peer`). Fail-open.
+
+## Troubleshooting
+
+- **Codex: "MCP tool call requires approval, but approval policy is never"** — the installer sets
+  `default_tools_approval_mode = "auto"` on the server; Codex additionally auto-approves only with
+  `sandbox_mode = "danger-full-access"`. Under read-only / workspace-write sandboxes MCP calls are refused.
+- **Codex hooks not firing** — new hooks must be trusted once: run `/hooks` in Codex.
+- **kimi-cli 401** — run `kimi-cli login`; the shared API key expires.
+- **DSH preset missing after a core update** — rerun `bin/dreamrsi-install-harness dsh` (the preset is
+  derived from the installed `standard` preset).
+- **Claude Code loop does not self-continue** — hooks load at session start; start a new session after
+  installing.
+- **An attempt did not finish** — `dreamrsi step` reports `waiting=true` and lists the cells; re-spawn them,
+  or `dreamrsi step --force` to record them as failures.
+
+## Repository layout
+
+```
+plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
+  bin/                       dreamrsi · dreamrsi-mcp · dreamrsi-install-harness
+  scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
+                             rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho
+  commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
+  integrations/{codex,kimi,kimi-cli,dsh}/       other harnesses
+  templates/ examples/toy-task/ tests/ (172 tests)
+docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · TASKS.md · the paper
+```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh
-plugins/dream-rsi/bin/dreamrsi selftest
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 172 unit/integration tests, ~12 s, no network
+./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```
 
 ## Credits
 
 Method and prompts: Zheng et al. (2026). Independent implementation; the authors' code is unreleased at
 the time of writing. Related independent implementations consulted: `Harkit2004/dream-rsi-skill`,
-`xxxxkkkqq/dream-loop`.
+`xxxxkkkqq/dream-loop`. MIT license.
