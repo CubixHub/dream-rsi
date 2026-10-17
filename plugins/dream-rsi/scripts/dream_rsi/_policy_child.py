@@ -7,6 +7,11 @@ import sys
 import traceback
 import types
 
+if os.environ.get("DREAMRSI_CHILD_NPROC"):
+    import resource
+    _n = int(os.environ["DREAMRSI_CHILD_NPROC"])
+    resource.setrlimit(resource.RLIMIT_NPROC, (_n, _n))
+
 sys.path.insert(0, os.environ.get("DREAMRSI_PKG", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from dream_rsi import policy_api, observation_signal  # noqa: E402
