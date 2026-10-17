@@ -5,7 +5,8 @@ with rlimits, a minimal environment, an empty cwd, and a wall-clock timeout, and
 result. If ``DREAMRSI_POLICY_SANDBOX`` names an executable, the child command is prefixed with it. The wrapper must
 ``exec`` the command it is given (so the timeout kill reaches the sandbox) and should exit 125 when it cannot
 set up its sandbox; that, and any failure to start the wrapper, is reported as ``error``, never as a
-disqualified policy. Child side: see ``_policy_child.py``.
+disqualified policy. The wrapper must pass the environment through: the child reads its process
+cap from ``DREAMRSI_CHILD_NPROC``. Child side: see ``_policy_child.py``.
 
 Result shape:
   {"status": "ok", "result": {...}}                       # replay/online finished normally
