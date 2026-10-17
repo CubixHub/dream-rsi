@@ -209,6 +209,17 @@ class TestSandboxHook(unittest.TestCase):
         os.environ["DREAMRSI_POLICY_SANDBOX"] = "./no-such-wrapper.sh"
         self.assertEqual(run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS).get("status"), "error")
 
+    def test_existing_relative_wrapper_is_resolved_against_the_parent_cwd(self):
+        self._wrapper('exec "$@"\n')
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            os.environ["DREAMRSI_POLICY_SANDBOX"] = "./wrap.sh"
+            out = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
+        finally:
+            os.chdir(old)
+        self.assertEqual(out.get("status"), "ok", out)
+
     def test_wrapper_setup_failure_is_an_error_not_a_disqualification(self):
         os.environ["DREAMRSI_POLICY_SANDBOX"] = self._wrapper('echo "setup failed" >&2\nexit 125\n')
         out = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
