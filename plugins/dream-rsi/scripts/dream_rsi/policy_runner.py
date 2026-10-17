@@ -2,7 +2,7 @@
 
 Parent side: :func:`run_policy` builds the request, spawns ``python3 -I`` on ``_policy_child.py``
 with rlimits, a minimal environment, an empty cwd, and a wall-clock timeout, and parses the JSON
-result. Child side: see ``_policy_child.py``.
+result. If ``DREAMRSI_POLICY_SANDBOX`` names an executable, the child command is prefixed with it. Child side: see ``_policy_child.py``.
 
 Result shape:
   {"status": "ok", "result": {...}}                       # replay/online finished normally
@@ -27,7 +27,7 @@ NEED_EXECUTION_EXIT = 3
 DISQUALIFIED_EXIT = 4
 
 
-def _preexec(limits):
+def _preexec(limits, wrapped=False):
     def fn():
         try:
             import resource
@@ -37,7 +37,10 @@ def _preexec(limits):
             if sys.platform != "darwin":   # RLIMIT_AS is unreliable on macOS
                 resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
             resource.setrlimit(resource.RLIMIT_FSIZE, (8 * 1024 * 1024, 8 * 1024 * 1024))
-            resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
+            if not wrapped:
+                # RLIMIT_NPROC counts every process of the uid, so it would stop an outer sandbox from
+                # starting at all; the wrapper's own pid namespace bounds the child instead.
+                resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
         except Exception:
             pass
         try:
@@ -61,11 +64,19 @@ def run_policy(request: dict, limits: dict | None = None, python: str | None = N
             json.dump(request, f)
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONHASHSEED": "0",
                "PYTHONDONTWRITEBYTECODE": "1", "DREAMRSI_PKG": os.path.dirname(PKG_DIR)}
+        cmd = [py, "-I", "-B", CHILD, req_path]
+        # Opt-in outer sandbox for the child: an executable that receives the full command, runs it with
+        # the same cwd, and isolates it further (no network, no host filesystem).
+        wrapper = os.environ.get("DREAMRSI_POLICY_SANDBOX", "").strip()
+        if wrapper:
+            if not os.access(wrapper, os.X_OK):
+                return {"status": "error", "reason": f"DREAMRSI_POLICY_SANDBOX is not executable: {wrapper}"}
+            cmd = [wrapper] + cmd
         try:
             proc = subprocess.run(
-                [py, "-I", "-B", CHILD, req_path],
+                cmd,
                 cwd=work, env=env, capture_output=True, text=True,
-                timeout=float(limits["wall_sec"]), preexec_fn=_preexec(limits),
+                timeout=float(limits["wall_sec"]), preexec_fn=_preexec(limits, wrapped=bool(wrapper)),
             )
         except subprocess.TimeoutExpired:
             return {"status": "disqualified", "reason": f"policy exceeded wall clock {limits['wall_sec']}s"}
