@@ -136,9 +136,6 @@ class TestPlanGridMode(unittest.TestCase):
         self.assertIn("plan_grid", out.get("reason", ""))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestSandboxHook(unittest.TestCase):
     """DREAMRSI_POLICY_SANDBOX: an opt-in executable that wraps the child command."""
@@ -146,9 +143,11 @@ class TestSandboxHook(unittest.TestCase):
     def setUp(self):
         import tempfile
         self._old = os.environ.pop("DREAMRSI_POLICY_SANDBOX", None)
-        self.tmp = tempfile.mkdtemp(prefix="dreamrsi-hook-test-")
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="dreamrsi-hook-test-")
+        self.tmp = self._tmpdir.name
 
     def tearDown(self):
+        self._tmpdir.cleanup()
         os.environ.pop("DREAMRSI_POLICY_SANDBOX", None)
         if self._old is not None:
             os.environ["DREAMRSI_POLICY_SANDBOX"] = self._old
@@ -169,7 +168,6 @@ class TestSandboxHook(unittest.TestCase):
         args = read(marker).split("\n")
         self.assertEqual(args[1:3], ["-I", "-B"])
         self.assertTrue(args[3].endswith("_policy_child.py"))
-        unwrapped = None
         os.environ.pop("DREAMRSI_POLICY_SANDBOX")
         unwrapped = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
         self.assertEqual(json.dumps(out["result"], sort_keys=True),
@@ -181,7 +179,7 @@ class TestSandboxHook(unittest.TestCase):
         self.assertEqual(out.get("status"), "error", out)
         self.assertIn("DREAMRSI_POLICY_SANDBOX", out.get("reason", ""))
 
-    def test_child_runs_under_a_bwrap_wrapper_without_network_or_host_paths(self):
+    def test_child_runs_under_a_bwrap_wrapper(self):
         import shutil
         import subprocess
         if not shutil.which("bwrap"):
@@ -196,3 +194,26 @@ class TestSandboxHook(unittest.TestCase):
             '--unshare-all --die-with-parent --new-session -- "$@"\n')
         out = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
         self.assertEqual(out.get("status"), "ok", out)
+
+    def test_child_applies_the_process_cap_when_wrapped(self):
+        marker = os.path.join(self.tmp, "env")
+        os.environ["DREAMRSI_POLICY_SANDBOX"] = self._wrapper(
+            f'printf "%s" "$DREAMRSI_CHILD_NPROC" > {marker}\nexec "$@"\n')
+        out = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
+        self.assertEqual(out.get("status"), "ok", out)
+        self.assertEqual(read(marker), "64")
+
+    def test_relative_and_directory_wrappers_are_errors(self):
+        os.environ["DREAMRSI_POLICY_SANDBOX"] = self.tmp
+        self.assertEqual(run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS).get("status"), "error")
+        os.environ["DREAMRSI_POLICY_SANDBOX"] = "./no-such-wrapper.sh"
+        self.assertEqual(run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS).get("status"), "error")
+
+    def test_wrapper_setup_failure_is_an_error_not_a_disqualification(self):
+        os.environ["DREAMRSI_POLICY_SANDBOX"] = self._wrapper('echo "setup failed" >&2\nexit 125\n')
+        out = run_policy(replay_request(read(BASELINE_POLICY)), FAST_LIMITS)
+        self.assertEqual(out.get("status"), "error", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

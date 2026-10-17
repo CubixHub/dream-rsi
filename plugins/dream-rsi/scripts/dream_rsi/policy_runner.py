@@ -2,7 +2,10 @@
 
 Parent side: :func:`run_policy` builds the request, spawns ``python3 -I`` on ``_policy_child.py``
 with rlimits, a minimal environment, an empty cwd, and a wall-clock timeout, and parses the JSON
-result. If ``DREAMRSI_POLICY_SANDBOX`` names an executable, the child command is prefixed with it. Child side: see ``_policy_child.py``.
+result. If ``DREAMRSI_POLICY_SANDBOX`` names an executable, the child command is prefixed with it. The wrapper must
+``exec`` the command it is given (so the timeout kill reaches the sandbox) and should exit 125 when it cannot
+set up its sandbox; that, and any failure to start the wrapper, is reported as ``error``, never as a
+disqualified policy. Child side: see ``_policy_child.py``.
 
 Result shape:
   {"status": "ok", "result": {...}}                       # replay/online finished normally
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,8 +42,8 @@ def _preexec(limits, wrapped=False):
                 resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
             resource.setrlimit(resource.RLIMIT_FSIZE, (8 * 1024 * 1024, 8 * 1024 * 1024))
             if not wrapped:
-                # RLIMIT_NPROC counts every process of the uid, so it would stop an outer sandbox from
-                # starting at all; the wrapper's own pid namespace bounds the child instead.
+                # Wrapped, the child applies this cap itself (DREAMRSI_CHILD_NPROC): set here it would count
+                # every process of the uid and stop the wrapper's sandbox from starting.
                 resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
         except Exception:
             pass
@@ -69,9 +73,11 @@ def run_policy(request: dict, limits: dict | None = None, python: str | None = N
         # the same cwd, and isolates it further (no network, no host filesystem).
         wrapper = os.environ.get("DREAMRSI_POLICY_SANDBOX", "").strip()
         if wrapper:
-            if not os.access(wrapper, os.X_OK):
-                return {"status": "error", "reason": f"DREAMRSI_POLICY_SANDBOX is not executable: {wrapper}"}
+            wrapper = os.path.abspath(shutil.which(wrapper) or wrapper)
+            if not (os.path.isfile(wrapper) and os.access(wrapper, os.X_OK)):
+                return {"status": "error", "reason": f"DREAMRSI_POLICY_SANDBOX is not an executable file: {wrapper}"}
             cmd = [wrapper] + cmd
+            env["DREAMRSI_CHILD_NPROC"] = "64"
         try:
             proc = subprocess.run(
                 cmd,
@@ -80,6 +86,11 @@ def run_policy(request: dict, limits: dict | None = None, python: str | None = N
             )
         except subprocess.TimeoutExpired:
             return {"status": "disqualified", "reason": f"policy exceeded wall clock {limits['wall_sec']}s"}
+        except OSError as e:
+            return {"status": "error", "reason": f"cannot start the policy child ({cmd[0]}): {e}"}
+        if wrapper and (proc.returncode == 125 or (proc.stderr or "").startswith("bwrap:")):
+            return {"status": "error", "reason": f"policy sandbox failed to start (exit {proc.returncode}): "
+                                                 f"{(proc.stderr or '')[-800:]}"}
         out = proc.stdout.strip().splitlines()
         payload = None
         for line in reversed(out):
