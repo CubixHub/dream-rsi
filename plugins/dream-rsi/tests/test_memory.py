@@ -122,7 +122,8 @@ class FakeTask:
         self.root = os.path.join(tmp, ".dream-rsi")
         os.makedirs(self.root, exist_ok=True)
         self.project_dir = tmp
-        self.data = {"name": name, "memory": memory or {"honcho": {}, "llm_wiki": {}, "recall": {}}}
+        self.data = {"name": name, "memory": memory or {"honcho": {}, "llm_wiki": {}, "recall": {}},
+                     "agent": {"worker": "claude"}}
 
     def __getitem__(self, k):
         return self.data[k]
@@ -142,6 +143,89 @@ def _no_disable_env():
 def _restore_disable_env(saved):
     if saved is not None:
         os.environ[M.DISABLE_ENV] = saved
+
+
+# ---------------------------------------------------------------------------- harness-aware peer naming (1.5.0)
+class TestHarnessPeerTemplating(unittest.TestCase):
+    def setUp(self):
+        self.tmp = make_temp_dir()
+
+    def tearDown(self):
+        rmtree(self.tmp)
+
+    def _cfg(self, **overrides):
+        t = FakeTask(self.tmp, memory={"honcho": overrides, "llm_wiki": {}, "recall": {}})
+        return M.MemoryConfig.load(t)
+
+    def test_default_templates_per_harness(self):
+        cfg = self._cfg()
+        self.assertEqual(cfg.discovery_peer_for("agy"), "agy-dream-discovery")
+        self.assertEqual(cfg.discovery_peer_for("claude"), "claude-dream-discovery")
+        self.assertEqual(cfg.developer_peer_for("codex"), "codex-dream-developer")
+
+    def test_missing_harness_falls_back_to_claude(self):
+        cfg = self._cfg()
+        self.assertEqual(cfg.discovery_peer_for(None), "claude-dream-discovery")
+        self.assertEqual(cfg.discovery_peer_for(""), "claude-dream-discovery")
+
+    def test_orchestrator_peer_is_harness_agnostic_shared_pool(self):
+        cfg = self._cfg()
+        self.assertEqual(cfg.orchestrator_peer, "dream-rsi-pool")
+
+    def test_literal_override_honored_verbatim_for_every_harness(self):
+        cfg = self._cfg(discovery_peer="my-fixed-peer")
+        self.assertEqual(cfg.discovery_peer_for("agy"), "my-fixed-peer")
+        self.assertEqual(cfg.discovery_peer_for("codex"), "my-fixed-peer")
+
+
+class TestHarnessAwareRecallQuery(unittest.TestCase):
+    """render_recall_section(..., harness=...) must query both the harness-specific discovery peer
+    and the shared pool peer, so harnesses learn from each other but stay attributable."""
+
+    def setUp(self):
+        self._saved_disable = _no_disable_env()
+        self.tmp = make_temp_dir()
+
+    def tearDown(self):
+        rmtree(self.tmp)
+        _restore_disable_env(self._saved_disable)
+
+    def test_queries_both_shared_pool_and_harness_peer(self):
+        srv = StubServer(honcho_routes())
+        try:
+            t = FakeTask(self.tmp, memory={"honcho": {"base_url": srv.url, "workspace": "ws", "recall_enabled": True},
+                                           "llm_wiki": {"enabled": False},
+                                           "cognee": {"enabled": False}, "recall": {}})
+            with open(t.path("problem.md"), "w") as f:
+                f.write("x")
+            os.makedirs(os.path.dirname(t.path("problem.md")), exist_ok=True)
+            with open(t.path("problem.md"), "w") as f:
+                f.write("Optimize the kernel.")
+            t.data["problem_file"] = "problem.md"
+            M.render_recall_section(t, "query", harness="agy")
+            queries = [r for r in srv.requests if r["path"] == "/v3/workspaces/ws/conclusions/query"]
+            observers = {q["body"]["filters"]["observer"] for q in queries}
+            self.assertEqual(observers, {"dream-rsi-pool", "agy-dream-discovery"})
+        finally:
+            srv.stop()
+
+    def test_default_harness_claude_collapses_to_one_query_when_peers_differ(self):
+        # claude's discovery peer ("claude-dream-discovery") differs from the shared pool
+        # ("dream-rsi-pool") by default, so this is still two distinct queries, not a dedup case.
+        srv = StubServer(honcho_routes())
+        try:
+            t = FakeTask(self.tmp, memory={"honcho": {"base_url": srv.url, "workspace": "ws", "recall_enabled": True},
+                                           "llm_wiki": {"enabled": False},
+                                           "cognee": {"enabled": False}, "recall": {}})
+            os.makedirs(os.path.dirname(t.path("problem.md")), exist_ok=True)
+            with open(t.path("problem.md"), "w") as f:
+                f.write("Optimize.")
+            t.data["problem_file"] = "problem.md"
+            M.render_recall_section(t, "query")   # default harness="claude"
+            queries = [r for r in srv.requests if r["path"] == "/v3/workspaces/ws/conclusions/query"]
+            self.assertEqual(len(queries), 2)
+        finally:
+            srv.stop()
 
 
 # ---------------------------------------------------------------------------- workspace resolution
@@ -264,6 +348,10 @@ class TestRenderRecallSection(unittest.TestCase):
         _restore_disable_env(self._saved_disable)
 
     def _task(self, memory):
+        # cognee off by default here too: this class unsets DREAMRSI_NO_MEMORY, and render_recall_section
+        # always calls into memory_cognee — without this, "cognee" defaulting to "auto" would spawn a
+        # real subprocess against the real venv on this machine (self-discovered 2026-10-26).
+        memory = {**memory, "cognee": memory.get("cognee", {"enabled": False})}
         t = FakeTask(self.tmp, memory=memory)
         with open(t.path("problem.md"), "w") as f:
             pass
@@ -335,9 +423,13 @@ class TestMemoryContextOnEvent(unittest.TestCase):
         _restore_disable_env(self._saved_disable)
 
     def _task_with_attempt(self, honcho_base, lessons=None, score=0.9, fail_class="ok"):
+        # cognee explicitly off: this class unsets DREAMRSI_NO_MEMORY to test Honcho recall against a
+        # stub server, but must never fall through to the real Cognee venv/data (self-discovered
+        # 2026-10-26 — see test_memory_cognee.py's hermeticity notes).
         t = FakeTask(self.tmp, memory={"honcho": {"base_url": honcho_base, "workspace": "ws",
                                                    "recall_enabled": False, "record_enabled": True},
-                                        "llm_wiki": {"enabled": False}, "recall": {}})
+                                        "llm_wiki": {"enabled": False},
+                                        "cognee": {"enabled": False, "write": "off"}, "recall": {}})
         node_dir = os.path.join(t.root, "runs", "iter_0001", "attempts", "b00a00")
         os.makedirs(node_dir, exist_ok=True)
         with open(os.path.join(node_dir, "proposal.md"), "w") as f:

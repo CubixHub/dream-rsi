@@ -33,7 +33,7 @@ class FakeTask:
         self.root = os.path.join(tmp, ".dream-rsi")
         os.makedirs(self.root, exist_ok=True)
         self.project_dir = tmp
-        self.data = {"name": name, "memory": memory or {}}
+        self.data = {"name": name, "memory": memory or {}, "agent": {"worker": "claude"}}
 
     def __getitem__(self, k):
         return self.data[k]
