@@ -79,7 +79,9 @@ DEFAULTS = {
         "honcho": {
             "enabled": "auto", "base_url": None, "workspace": None,
             "user_peer": "user",
-            "peer_prefix": "claude-discovery",     # peers: claude-discovery-<role>
+            # Worker-templated, mirroring dream_rsi.memory's harness-templated peers (CLI-harness
+            # scoped, e.g. "agy-dream-discovery"): peers become "<worker>-discoveryrsi-<role>".
+            "peer_template": "{worker}-discoveryrsi-{role}",
             "top_k": 5, "timeout_sec": 5,
         },
         "llm_wiki": {

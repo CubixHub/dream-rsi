@@ -30,7 +30,8 @@ class DiscoveryMemoryConfig:
     workspace: str = "infra"
     dev_refused: bool = False
     user_peer: str = "user"
-    peer_prefix: str = "claude-discovery"
+    worker: str = "agy"
+    peer_template: str = "{worker}-discoveryrsi-{role}"   # mirrors dream_rsi.memory's harness-templated peers
     top_k: int = 5
     timeout_sec: float = 5.0
     wiki_enabled_pref: object = "auto"
@@ -54,7 +55,8 @@ class DiscoveryMemoryConfig:
             honcho_enabled_pref=h.get("enabled", "auto"), recall_enabled_pref=h.get("enabled", "auto"),
             record_enabled_pref=h.get("enabled", "auto"),
             base_url=(h.get("base_url") or os.environ.get("HONCHO_API_URL") or "http://127.0.0.1:8000").rstrip("/"),
-            user_peer=h.get("user_peer", "user"), peer_prefix=h.get("peer_prefix", "claude-discovery"),
+            user_peer=h.get("user_peer", "user"), worker=task.get("worker", "agy"),
+            peer_template=h.get("peer_template", "{worker}-discoveryrsi-{role}"),
             top_k=int(h.get("top_k", 5)), timeout_sec=float(h.get("timeout_sec", 5.0)),
             wiki_enabled_pref=w.get("enabled", "auto"),
             wiki_base_url=(w.get("base_url") or "http://127.0.0.1:19828/api/v1").rstrip("/"),
@@ -63,7 +65,11 @@ class DiscoveryMemoryConfig:
         )
 
     def role_peer(self, role: str) -> str:
-        return f"{self.peer_prefix}-{role}"
+        # Worker-templated, like dream_rsi.memory's "{harness}-dream-discovery"/"{harness}-dream-developer"
+        # peers (CLI-harness scoped: claude/codex/kimi/agy/...). "harness" in that scheme means the
+        # coding-agent CLI; DiscoveryRSI's own "harness" (role-prompt-set version, harness.py) is a
+        # different, paper-defined concept and intentionally never enters a peer id.
+        return self.peer_template.format(worker=self.worker, role=role)
 
     def _as_dream_cfg(self) -> _DreamMemoryConfig:
         # HonchoMemory/LLMWikiMemory only read fields present on dream_rsi's MemoryConfig; build a
