@@ -1,6 +1,41 @@
 # Multi-harness design: Claude Code, Codex CLI, Kimi Code CLI, kimi-cli, DSH (web / tui / headless), Antigravity CLI
 
-Status: v1.4 (2026-09-21; Antigravity CLI added). Extends DESIGN.md; the core loop, data model and CLI are unchanged.
+Status: v1.6 (2026-10-26; mixed worker pool + agy re-verified at 1.4.7). Extends DESIGN.md; the core loop, data model and CLI are unchanged.
+
+## Mixed worker pool (1.5.0, `scripts/dream_rsi/workers.py`)
+
+`agent.worker` (task.json) / `--worker` may name more than one harness: a comma-separated string
+(`"claude,agy"`), a list, or a weighted map/string (`{"claude": 2, "agy": 1}` or `"claude:2,agy:1"`).
+`workers.parse_worker_pool` validates each name, drops any not on PATH (one warning; raises if none
+are left), and `workers.expand_pool` turns weights into a round-robin cycle. Only the **headless**
+engine can act on this — the in-session engines (subagents/teammates/workflow) are always "claude"
+(the session itself), since they cannot invoke a different harness's own CLI as a subagent.
+`rollout.materialize_batch` assigns each discovery cell a harness deterministically by its position
+in the batch (the single source of truth: the same assignment is recorded on the cell, read back by
+`HeadlessEngine`, and recorded as `Node.harness`/`Node.harness_model` in `tree.json`). The developer
+stage is single-harness: `agent.developer_worker`, else the pool's first entry.
+
+Per-harness, per-role models: `agent.worker_models = {"<harness>": {"discovery": "<model>",
+"developer": "<model>"}}` (e.g. agy models from `agy models`: `gemini-4-argon-{low,medium,high}`,
+`gemini-3.8-flash-{low,medium,high}`, `claude-*-5-5-*`, `gpt-oss-120b-medium`), resolved by
+`workers.resolve_model` — the same function `rollout.py` uses to stamp provenance and `engines.py`
+uses for the actual `--model` flag, so what gets recorded always matches what was run.
+
+`DREAMRSI_DEFAULT_WORKER` env (or task.json `agent.default_worker`) sets the worker when none is
+explicitly configured — `dream-rsi:init`/`dreamrsi init` writes it into a *new* task's `agent.worker`
+when the env var is set and no `--worker` was passed; the plugin's own built-in default stays
+`"claude"` for everyone else.
+
+## Contribution record (DiscoveryRSI, arXiv:2610.23839 — 1.5.0)
+
+Every recorded node carries `harness` and `harness_model` (default `"claude"`/`null`, so older
+`tree.json` files still load). `dreamrsi report` adds a "Per-harness summary" table (attempts, valid
+rate, best score, mean score) once more than one harness has actually run, or the single harness
+isn't `"claude"` — so it's easy to see which harness explores best on a given task. The memory layer
+carries this through too: Honcho peers are harness-named (`<harness>-dream-discovery` /
+`<harness>-dream-developer`, e.g. `agy-dream-discovery`), lessons are recorded under the node's own
+harness peer, recall queries both that peer and the shared, harness-agnostic pool peer
+(`dream-rsi-pool`), and the LLM Wiki / Cognee outputs include a harness column.
 
 ## Principle
 
@@ -31,7 +66,7 @@ Two operating modes per harness:
 | `kimi` (Kimi Code CLI) | `kimi -p <prompt> --output-format text --add-dir <node_dir> [-m M]` | yes (discovery + developer stages ran) |
 | `kimi-cli` (Moonshot kimi-cli) | `kimi-cli --print --yolo --final-message-only -w <project> [-m M] -p <prompt>` | configured; API key expired on this box (401) |
 | `dsh` | `dsh --profile headless <prompt>` | yes (full 1-iteration loop completed) |
-| `agy` (Antigravity CLI) | `agy -p <prompt> --output-format json --dangerously-skip-permissions --print-timeout 0 --add-dir <node_dir> [--model M]` | yes (full 1-iteration loop completed, 2026-09-21) |
+| `agy` (Antigravity CLI) | `agy -p <prompt> --output-format json --dangerously-skip-permissions --print-timeout 0 --add-dir <node_dir> [--model M]` | yes (full 1-iteration loop completed, 2026-09-21; re-verified against agy 1.4.7 2026-10-26, incl. in a `claude,agy` mixed pool — command shape unchanged, `--effort` available via `agent.worker_args`) |
 | `custom` | `agent.command` template with `{prompt_file} {node_dir} {project_dir} {model}` | n/a |
 
 The worker's cwd is the **project dir** (not the attempt dir) so per-directory memory hooks

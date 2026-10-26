@@ -1,6 +1,42 @@
 # Changelog
 
-## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki + Cognee)
+## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki + Cognee; mixed worker pool)
+- **Mixed worker pool**: `agent.worker` (and `--worker`) may now name more than one headless harness —
+  `"claude,agy"`, `["claude","agy"]`, or a weighted `{"claude":2,"agy":1}`/`"claude:2,agy:1"` —
+  assigned to discovery cells deterministically (round-robin by position; unavailable harnesses are
+  dropped with one warning, raises if none remain). The single-string form is unchanged. Developer
+  stays single-harness (`agent.developer_worker`, default = pool's first entry);
+  `agent.worker_models` adds per-harness, per-role models (e.g. agy's `gemini-3.8-flash-high` for
+  discovery, `gemini-4-argon-high` for developing). `DREAMRSI_DEFAULT_WORKER` env / `agent.
+  default_worker` sets the worker when none is given; `dream-rsi:init` writes it into new tasks.
+- **Contribution record** (DiscoveryRSI, arXiv:2610.23839): every `tree.json` node now carries
+  `harness`/`harness_model` (default `"claude"`/`null`, old runs still load); `dreamrsi report` adds
+  a per-harness table (attempts, valid rate, best/mean score) once more than one harness has run.
+- **Harness-aware memory**: Honcho peers are harness-named (`<harness>-dream-discovery`/
+  `-developer`, e.g. `agy-dream-discovery`); lessons are recorded under the node's own harness peer;
+  recall queries both that peer and the shared, harness-agnostic `dream-rsi-pool` peer (was
+  `claude-dream-orchestrator`) so harnesses learn from each other but stay attributable; the LLM
+  Wiki lessons table and Cognee per-iteration materials gain a harness column.
+- Re-verified the `agy` worker against Antigravity CLI 1.4.7 (command shape unchanged since 1.3.1;
+  `--effort` available via the existing `agent.worker_args` passthrough, no new config key needed).
+  **Live smoke**: a real `claude,agy` mixed-pool 1-iteration toy-task run completed end to end in a
+  throwaway project dir — both harnesses produced valid artifacts and well-formed `lessons.json`
+  (agy's attempt scored highest and became the run's best artifact); `tree.json`/`agent_result.json`
+  correctly recorded `harness="agy"`/`"claude"` per cell.
+- New/extended tests: `workers.py` pool + model-resolution helpers, a fake-`agy`-on-PATH
+  re-verification (argument construction, JSON parsing, timeout), `materialize_batch`'s harness
+  assignment (headless vs. in-session, availability fallback), `Node.harness` round-tripping,
+  `report.py`'s per-harness table, and harness-aware Honcho peer templating/dual-peer recall
+  querying — 290 main tests total (up from 250).
+- Public API note for downstream consumers (e.g. the native DiscoveryRSI port importing
+  `dream_rsi.workers`/`dream_rsi.memory`): `workers.run_worker`, `workers.worker_available`, and
+  `memory.render_recall_section` keep their existing call signatures (the latter gains one optional
+  `harness="claude"` keyword, defaulting to the prior behaviour). `MemoryConfig`'s default
+  `discovery_peer`/`developer_peer` values are now `"{harness}"`-templates and
+  `orchestrator_peer`'s default changed from `claude-dream-orchestrator` to `dream-rsi-pool` — a
+  default-value change, not a signature change, but worth knowing if anything depended on the old
+  literal string. `engines.HeadlessEngine` no longer exposes a single `self.worker` attribute
+  (replaced by `self.pool`/`self.dev_harness`) — internal, but noted since the class is public.
 - New `memory.py` (recall) and `memory_record.py` (record) — stdlib HTTP, no LLM calls, fail-open:
   discovery/policy-developer prompts get a bounded `## Prior learnings (memory)` section from Honcho
   conclusions + LLM Wiki page search; agents may write `lessons.json` (`{lesson, kind, applies_when,

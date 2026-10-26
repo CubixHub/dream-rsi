@@ -121,8 +121,11 @@ Scores are canonical larger-is-better: set `score_direction: "min"` for lower-is
 | `grid.cold_start_margin` | extra roots in the cold-start grid so iteration-1 dreaming can discriminate policies (self-discovered) | 1 |
 | `selection.require_pressure_to_promote` | keep the incumbent when the winning challenger showed no branch/width/stop choice in any replay world (self-discovered) | false |
 | `agent.engine` | `subagents` (in-session), `teammates`, `workflow`, `headless`, `mock` | subagents |
-| `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `agy`, `custom` | claude |
+| `agent.worker` | headless worker harness — single name, or a **mixed pool**: `"claude,agy"`, `["claude","agy"]`, `{"claude":2,"agy":1}` | claude |
+| `agent.developer_worker` | single harness for the dreaming phase | pool's first entry |
+| `agent.default_worker` (or env `DREAMRSI_DEFAULT_WORKER`) | used when `agent.worker` is unset | — |
 | `agent.model` / `agent.developer_model` / `agent.worker_model` | models (Claude aliases for `claude`; native names for other workers) | sonnet |
+| `agent.worker_models` | per-harness, per-role models: `{"agy": {"discovery": "gemini-3.8-flash-high", "developer": "gemini-4-argon-high"}}` | — |
 | `candidates_per_revision` | extension: parallel developer candidates per version | 1 |
 | `memory.honcho.enabled` | log milestones to a local Honcho | false |
 
@@ -165,6 +168,27 @@ Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The syste
 (propose improvements to Dream-RSI + Jev, judged by Jev) for four iterations: twenty grounded proposals,
 twelve implemented (1.2.1 and 1.3.0), and the loop's own dream replaced its policy twice —
 [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
+
+## Mixed worker pool + contribution record
+
+The **headless** engine (`dreamrsi run --engine headless --worker ...` / `agent.worker`) can run more
+than one harness side by side in the same run — `claude,agy`, `["claude","agy"]`, or a weighted
+`{"claude": 2, "agy": 1}` / `"claude:2,agy:1"`. Discovery cells are assigned a harness deterministically
+(round-robin by position; a harness not on PATH is dropped with one warning); the single-string form
+(`agent.worker: "agy"`) still works unchanged, and `DREAMRSI_DEFAULT_WORKER=agy` (or `agent.default_worker`)
+makes a harness the default when none is given — `dream-rsi:init`/`dreamrsi init` writes it into new
+tasks. The in-session engines (subagents/teammates/workflow) are always the one harness running the
+session; mixing only applies to headless workers, each of which can also get its own per-role model via
+`agent.worker_models`.
+
+Every recorded node carries its harness and model (`tree.json`'s `Node.harness`/`harness_model`,
+default `"claude"`/`null` so older runs still load) — the "contribution record" idea from DiscoveryRSI
+(arXiv:2610.23839): credit must be attributable to the history that produced it. `dreamrsi report`
+adds a per-harness table (attempts, valid rate, best/mean score) once more than one harness has run.
+The memory layer carries this through: Honcho peers are harness-named (`agy-dream-discovery`,
+`claude-dream-developer`, ...), lessons are recorded under the node's own harness peer, recall queries
+both that peer and the shared `dream-rsi-pool` peer so harnesses learn from each other but stay
+attributable, and the LLM Wiki / Cognee outputs carry a harness column too.
 
 ## Memory: Honcho + LLM Wiki + Cognee
 
@@ -238,17 +262,18 @@ plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
                              memory_cognee + cognee_runner (Cognee: subprocess, detached ingest, lock)
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh,agy}/   other harnesses
-  templates/ examples/toy-task/ tests/ (250 tests)
+  templates/ examples/toy-task/ tests/ (290 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 250 unit/integration tests, ~35 s, no network (sets
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 290 unit/integration tests, ~30 s, no network (sets
                                                       # DREAMRSI_NO_MEMORY=1: memory tests use local stub
                                                       # HTTP servers / a fake Cognee runner script, never
-                                                      # a real Honcho/LLM Wiki/Cognee instance)
+                                                      # a real Honcho/LLM Wiki/Cognee instance; mixed-
+                                                      # worker-pool tests use mock.patch for availability)
 cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```
