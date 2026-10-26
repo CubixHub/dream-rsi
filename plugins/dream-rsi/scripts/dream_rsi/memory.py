@@ -191,7 +191,7 @@ class MemoryConfig:
             orchestrator_peer=h.get("orchestrator_peer", "dream-rsi-pool"),
             top_k=int(h.get("top_k", 5)), timeout_sec=float(h.get("timeout_sec", 5.0)),
             wiki_enabled_pref=w.get("enabled", "auto"),
-            wiki_base_url=(w.get("base_url") or DEFAULT_WIKI_URL).rstrip("/"),
+            wiki_base_url=(w.get("base_url") or os.environ.get("DREAMRSI_WIKI_API_URL") or DEFAULT_WIKI_URL).rstrip("/"),
             wiki_project_cfg={"project": w.get("project")}, write_pages=bool(w.get("write_pages", True)),
             pages_dir=w.get("pages_dir", "wiki/synthesis"), index_heading=w.get("index_heading"),
             frontmatter_extra=dict(w.get("frontmatter_extra") or {}), wiki_top_k=int(w.get("top_k", 5)),
@@ -229,7 +229,11 @@ class MemoryConfig:
         return t.format(harness=harness or "claude") if "{harness}" in t else t
 
     def honcho_enabled(self, client: "HonchoMemory") -> bool:
-        return _effective(self.recall_enabled_pref or self.honcho_enabled_pref, lambda: client.reachable())
+        # Should-fix (independent review, 2026-10-26): recall must depend ONLY on recall_enabled —
+        # `self.recall_enabled_pref or self.honcho_enabled_pref` let an explicit recall_enabled:
+        # false fall through to the legacy honcho.enabled flag via `or`, silently re-enabling
+        # recall. The legacy milestone logger (honcho.py) is a separate system (README.md).
+        return _effective(self.recall_enabled_pref, lambda: client.reachable())
 
     def honcho_recording_enabled(self, client: "HonchoMemory") -> bool:
         return _effective(self.record_enabled_pref, lambda: client.reachable())

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -371,6 +372,43 @@ class TestStartDetachedIngest(unittest.TestCase):
                 os.environ.pop("FAKE_COGNEE_RECEIPT", None)
             else:
                 os.environ["FAKE_COGNEE_RECEIPT"] = env_saved
+
+    def test_two_concurrent_calls_only_one_spawns(self):
+        """Should-fix (independent review, 2026-10-26): the lock must be acquired atomically
+        before Popen, not checked-then-written-after — two calls racing on the same run_root must
+        result in exactly one spawn, never two."""
+        task, cfg = _fake_cfg(self.tmp, write="end_of_run", dataset="SLOW_TEST")
+        env_saved = os.environ.get("FAKE_COGNEE_SLEEP")
+        os.environ["FAKE_COGNEE_SLEEP"] = "1.0"   # slow enough that a real race would be caught
+        results = []
+        barrier = threading.Barrier(2)
+
+        def call():
+            barrier.wait()
+            results.append(MC.start_detached_ingest(task, cfg, scope="end_of_run"))
+
+        try:
+            threads = [threading.Thread(target=call) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+            started = [r for r in results if r.get("started")]
+            skipped = [r for r in results if r.get("skipped")]
+            self.assertEqual(len(results), 2, results)
+            self.assertEqual(len(started), 1, f"expected exactly one spawn, got: {results}")
+            self.assertEqual(len(skipped), 1)
+            self.assertEqual(skipped[0]["reason"], "already running")
+            for _ in range(100):
+                if not MC.lock_status(cfg.run_root)["locked"]:
+                    break
+                time.sleep(0.1)
+            self.assertFalse(MC.lock_status(cfg.run_root)["locked"], "the slow fake runner must still clear its own lock")
+        finally:
+            if env_saved is None:
+                os.environ.pop("FAKE_COGNEE_SLEEP", None)
+            else:
+                os.environ["FAKE_COGNEE_SLEEP"] = env_saved
 
 
 class TestCheckIncludesCognee(unittest.TestCase):

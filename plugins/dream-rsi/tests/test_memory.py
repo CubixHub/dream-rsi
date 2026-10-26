@@ -81,10 +81,13 @@ class StubServer:
         self.thread.join(timeout=5)
 
 
-def honcho_routes(conclusions_by_query=None):
+def honcho_routes(conclusions_by_query=None, query_delay=0.0):
     conclusions_by_query = conclusions_by_query or {}
 
     def query(body):
+        if query_delay:
+            import time as _time
+            _time.sleep(query_delay)
         q = (body or {}).get("query", "")
         for needle, result in conclusions_by_query.items():
             if needle in q:
@@ -113,6 +116,16 @@ def wiki_routes(project_dir, hits=None):
         ("POST", f"/projects/{project_dir.replace('/', '%2F')}/search"): {"results": hits},
         ("POST", f"/projects/{project_dir.replace('/', '%2F')}/pages/embed"): {"result": {"status": "ok"}},
     }
+
+
+def _random_lesson_text(seed: int) -> str:
+    """Deterministic but mutually dissimilar text — _dedupe_new's difflib ratio would otherwise
+    collapse near-identical "lesson N" strings into one line before a cap/budget test ever sees
+    more than one candidate."""
+    import random
+    rnd = random.Random(seed)
+    words = ["".join(rnd.choices("abcdefghijklmnopqrstuvwxyz", k=8)) for _ in range(6)]
+    return " ".join(words)
 
 
 class FakeTask:
@@ -226,6 +239,47 @@ class TestHarnessAwareRecallQuery(unittest.TestCase):
             self.assertEqual(len(queries), 2)
         finally:
             srv.stop()
+
+
+class _NeverProbe:
+    """Stand-in for a Honcho/LLM Wiki client whose .reachable() must never be called when the
+    pref is an explicit bool (``_effective`` should short-circuit without probing)."""
+
+    def reachable(self):
+        raise AssertionError(".reachable() must not be called for an explicit enabled/disabled pref")
+
+
+class TestHonchoEnabledIndependentOfLegacyFlag(unittest.TestCase):
+    """Should-fix (independent review, 2026-10-26): recall_enabled must win outright — the legacy
+    memory.honcho.enabled flag (a separate system, the milestone logger) must never re-enable it."""
+
+    def setUp(self):
+        self._saved_disable = _no_disable_env()   # testing explicit prefs, not the kill switch
+        self.tmp = make_temp_dir()
+
+    def tearDown(self):
+        rmtree(self.tmp)
+        _restore_disable_env(self._saved_disable)
+
+    def _cfg(self, enabled, recall_enabled):
+        t = FakeTask(self.tmp, memory={"honcho": {"enabled": enabled, "recall_enabled": recall_enabled},
+                                       "llm_wiki": {}, "recall": {}})
+        return M.MemoryConfig.load(t)
+
+    def test_explicit_recall_false_wins_over_legacy_enabled_true(self):
+        cfg = self._cfg(enabled=True, recall_enabled=False)
+        self.assertFalse(cfg.honcho_enabled(_NeverProbe()))
+
+    def test_explicit_recall_true_wins_over_legacy_enabled_false(self):
+        cfg = self._cfg(enabled=False, recall_enabled=True)
+        self.assertTrue(cfg.honcho_enabled(_NeverProbe()))
+
+    def test_recording_already_independent_of_legacy_flag(self):
+        # record_enabled never had this bug (no `or`), confirming the fix doesn't touch it.
+        t = FakeTask(self.tmp, memory={"honcho": {"enabled": True, "record_enabled": False},
+                                       "llm_wiki": {}, "recall": {}})
+        cfg = M.MemoryConfig.load(t)
+        self.assertFalse(cfg.honcho_recording_enabled(_NeverProbe()))
 
 
 # ---------------------------------------------------------------------------- workspace resolution
@@ -507,6 +561,46 @@ class TestMemoryContextOnEvent(unittest.TestCase):
             ctx.on_event("iteration_frozen", iteration=1, manifest={"policy_version": "baseline"})
             created = [r for r in srv.requests if r["path"] == "/v3/workspaces/ws/conclusions" and r["method"] == "POST"]
             self.assertEqual(created, [])   # deduped away: already known
+        finally:
+            srv.stop()
+
+    def test_distill_conclusions_capped_at_max_lessons(self):
+        """Nit (independent review, 2026-10-26): more candidate lessons than MAX_LESSONS_DISTILLED
+        must not turn into unbounded Honcho traffic — the rest are skipped with one warning."""
+        srv = StubServer(honcho_routes())
+        try:
+            t, _ = self._task_with_attempt(srv.url)
+            ctx = MR.MemoryContext(t)
+            many = [{"lesson": _random_lesson_text(i), "kind": "factual"}
+                   for i in range(MR.MAX_LESSONS_DISTILLED + 10)]
+            created = ctx._distill_conclusions(many)
+            queries = [r for r in srv.requests if r["path"] == "/v3/workspaces/ws/conclusions/query"]
+            self.assertLessEqual(len(queries), MR.MAX_LESSONS_DISTILLED)
+            self.assertEqual(created, MR.MAX_LESSONS_DISTILLED)
+            with open(t.log_file(), "r", encoding="utf-8") as f:
+                log = f.read()
+            self.assertIn("capped at", log)
+        finally:
+            srv.stop()
+
+    def test_distill_conclusions_bounded_by_time_budget(self):
+        """A slow-but-reachable Honcho (one query per candidate lesson) must not block
+        `dreamrsi step` indefinitely — the remaining lessons are skipped with one warning."""
+        srv = StubServer(honcho_routes(query_delay=0.2))
+        try:
+            t, _ = self._task_with_attempt(srv.url)
+            ctx = MR.MemoryContext(t)
+            MR.MAX_DISTILL_SECONDS, saved = 0.3, MR.MAX_DISTILL_SECONDS
+            try:
+                many = [{"lesson": _random_lesson_text(i), "kind": "factual"} for i in range(10)]
+                ctx._distill_conclusions(many)
+            finally:
+                MR.MAX_DISTILL_SECONDS = saved
+            queries = [r for r in srv.requests if r["path"] == "/v3/workspaces/ws/conclusions/query"]
+            self.assertLess(len(queries), 10, "time budget should have cut the loop short")
+            with open(t.log_file(), "r", encoding="utf-8") as f:
+                log = f.read()
+            self.assertIn("time budget", log)
         finally:
             srv.stop()
 

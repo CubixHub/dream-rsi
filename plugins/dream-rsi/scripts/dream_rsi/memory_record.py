@@ -14,6 +14,7 @@ import datetime
 import difflib
 import os
 import re
+import time
 
 from .memory import HonchoMemory, LLMWikiMemory, MemoryConfig, resolve_wiki_project
 from . import memory_cognee as MC
@@ -21,6 +22,11 @@ from .tree import read_json
 
 LESSON_KINDS = ("procedural", "factual", "pitfall")
 MAX_LESSONS_PER_FILE = 20
+# Nit (independent review, 2026-10-26): bound how much _distill_conclusions can do per iteration —
+# a slow-but-reachable Honcho issuing one query per candidate lesson must not be able to block
+# `dreamrsi step` for an unbounded time; skip the rest with one warning instead.
+MAX_LESSONS_DISTILLED = 20
+MAX_DISTILL_SECONDS = 30.0
 
 
 # ---------------------------------------------------------------------------- lesson harvesting
@@ -200,8 +206,17 @@ class MemoryContext:
         if not lessons:
             return 0
         lines = _dedupe_new([_lesson_line(l, self.task["name"]) for l in lessons])
+        if len(lines) > MAX_LESSONS_DISTILLED:
+            self.warn(f"memory: {len(lines)} distilled lessons this iteration, capped at "
+                     f"{MAX_LESSONS_DISTILLED}; the rest are skipped (still on disk, not lost)")
+            lines = lines[:MAX_LESSONS_DISTILLED]
         to_create = []
-        for content in lines:
+        deadline = time.monotonic() + MAX_DISTILL_SECONDS
+        for i, content in enumerate(lines):
+            if time.monotonic() > deadline:
+                self.warn(f"memory: distillation time budget ({MAX_DISTILL_SECONDS:g}s) exceeded "
+                         f"after {i}/{len(lines)} lessons checked; skipping the rest this iteration")
+                break
             if _is_known(self.hc, self.cfg.orchestrator_peer, self.cfg.user_peer, content):
                 continue
             to_create.append({"content": content, "observer_id": self.cfg.orchestrator_peer,

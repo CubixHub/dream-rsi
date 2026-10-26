@@ -72,9 +72,12 @@ class CogneeConfig:
             write_mode = "end_of_run"
         return cls(
             run_root=task.root, project_dir=task.project_dir, task_name=task["name"],
-            venv_py=os.environ.get("DREAMRSI_COGNEE_VENV_PY") or m.get("venv_py") or DEFAULT_VENV_PY,
-            env_file=os.environ.get("DREAMRSI_COGNEE_ENV_FILE") or m.get("env_file") or DEFAULT_ENV_FILE,
-            runner_script=os.environ.get("DREAMRSI_COGNEE_RUNNER") or m.get("runner_script") or DEFAULT_RUNNER,
+            # explicit per-task config wins over the env var, which wins over the plugin default —
+            # same precedence as memory.py's base_url resolution (config > env > default), so a
+            # test/task that explicitly pins venv_py is never overridden by an ambient env var.
+            venv_py=m.get("venv_py") or os.environ.get("DREAMRSI_COGNEE_VENV_PY") or DEFAULT_VENV_PY,
+            env_file=m.get("env_file") or os.environ.get("DREAMRSI_COGNEE_ENV_FILE") or DEFAULT_ENV_FILE,
+            runner_script=m.get("runner_script") or os.environ.get("DREAMRSI_COGNEE_RUNNER") or DEFAULT_RUNNER,
             dataset=dataset, recall_datasets=list(recall_datasets), write_mode=write_mode,
             enabled_pref=m.get("enabled", "auto"), top_k=int(m.get("top_k", 5)),
             timeout_sec=float(m.get("timeout_sec", 20.0)),
@@ -224,6 +227,23 @@ def start_detached_ingest(task, cfg: CogneeConfig, scope: str = "end_of_run", it
             f.write(text)
         paths.append(p)
     lock_path = ingest_lock_path(cfg.run_root)
+    # Should-fix (independent review, 2026-10-26): the earlier lock_status() check above and the
+    # write of the lock file used to happen on either side of the Popen call — a second call to
+    # start_detached_ingest racing in between would also pass that check and spawn a second
+    # ingest. O_CREAT|O_EXCL is atomic: at most one of two racing calls can create this file, so
+    # at most one can proceed past this point. The pid goes in after the spawn succeeds (it isn't
+    # known before); the placeholder before that is still enough to win/lose the race correctly.
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        if warn:
+            warn("memory: cognee ingest already running; skipping")
+        return {"skipped": True, "reason": "already running"}
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        # placeholder pid = *this* process (definitely alive right now) so a lock_status() call
+        # landing in the narrow window before the real child pid is known below still reports
+        # "locked" rather than finding an unresolvable/dead pid and deleting the lock early.
+        json.dump({"pid": os.getpid(), "started_at": now_iso(), "dataset": cfg.dataset}, f)
     log_path = os.path.join(ingest_dir, "ingest.log")
     logf = open(log_path, "a", encoding="utf-8")
     cmd = [cfg.venv_py, cfg.runner_script, "add-cognify", "--dataset", cfg.dataset,
@@ -233,6 +253,12 @@ def start_detached_ingest(task, cfg: CogneeConfig, scope: str = "end_of_run", it
     except OSError as e:
         if warn:
             warn(f"memory: cognee ingest failed to start: {type(e).__name__}: {e}")
+        try:
+            os.unlink(lock_path)   # release: nothing is running, don't block the next attempt
+        except OSError:
+            pass
         return {"skipped": True, "reason": f"spawn failed: {e}"}
+    finally:
+        logf.close()   # the child inherited its own copy of the fd (Nit 5, independent review)
     atomic_write_json(lock_path, {"pid": proc.pid, "started_at": now_iso(), "dataset": cfg.dataset})
     return {"started": True, "pid": proc.pid, "log": log_path, "materials": [m[0] for m in materials]}
