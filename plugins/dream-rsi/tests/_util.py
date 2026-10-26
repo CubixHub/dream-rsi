@@ -42,6 +42,15 @@ def init_toy_task(root: str, workers=2, rounds=2, replay_rounds=2, revisions=2, 
     if beta_sweep is not None:
         # keep the beta sweep tiny in tests: it multiplies subprocess spawns per version×world.
         task.data["beta_sweep"] = list(beta_sweep)
+    # Hermetic by default (self-discovered 2026-10-26: a real local Honcho/LLM Wiki reachable at the
+    # default ports, combined with ambient HONCHO_WORKSPACE_ID/HONCHO_WORKSPACE env vars from whatever
+    # project the test happens to run inside, made "auto"-enabled memory recall/record write real
+    # session/message data into a real Honcho workspace during ordinary test runs). Tests that
+    # exercise the memory layer itself must opt back in against a local stub server, never a real one.
+    task.data["memory"]["honcho"]["recall_enabled"] = False
+    task.data["memory"]["honcho"]["record_enabled"] = False
+    task.data["memory"]["llm_wiki"]["enabled"] = False
+    task.save()
     return task
 
 
