@@ -6,6 +6,7 @@ import os
 import urllib.error
 import urllib.request
 
+from .memory import DISABLE_ENV
 from .tree import read_json
 
 DEFAULT_URL = "http://127.0.0.1:8000"
@@ -29,7 +30,13 @@ def _api_key() -> str | None:
 class HonchoLogger:
     def __init__(self, task_name: str, cfg: dict | None, project_dir: str):
         cfg = dict(cfg or {})
-        self.enabled = bool(cfg.get("enabled")) or os.environ.get("DREAMRSI_HONCHO") == "1"
+        # Blocker fix (independent review, 2026-10-26): DREAMRSI_NO_MEMORY must hard-disable every
+        # memory backend, including this legacy milestone logger — it previously ignored the kill
+        # switch entirely, so DREAMRSI_HONCHO=1 (or memory.honcho.enabled: true) plus an ambient
+        # ``HONCHO_WORKSPACE_ID`` ("tenstorrent" is set in every TensTorrent-project shell) made
+        # `bash run_tests.sh` fire real POSTs into the real workspace whenever both were set.
+        self.enabled = (os.environ.get(DISABLE_ENV) != "1" and
+                        (bool(cfg.get("enabled")) or os.environ.get("DREAMRSI_HONCHO") == "1"))
         self.base = (cfg.get("base_url") or os.environ.get("HONCHO_API_URL") or DEFAULT_URL).rstrip("/")
         self.workspace = cfg.get("workspace") or os.environ.get("HONCHO_WORKSPACE_ID") or "infra"
         self.peer = cfg.get("peer") or os.environ.get("DREAMRSI_PEER") or "claude"

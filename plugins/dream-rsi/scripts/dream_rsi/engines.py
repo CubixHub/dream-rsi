@@ -16,7 +16,7 @@ import sys
 
 from .config import Task
 from . import workers as W
-from .workers import run_worker, worker_available, WorkerError
+from .workers import run_worker
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -93,10 +93,10 @@ class HeadlessEngine:
         spec = worker or a.get("worker") or "claude"
         self.pool = W.parse_worker_pool(spec)   # availability-checked; raises if nothing usable
         self.model_override = model
+        # resolve_developer_worker does its own availability fallback (and is the same function
+        # dream.py/memory_record.py call to label provenance) so recorded attribution always matches
+        # what actually runs — see its docstring. Blocker fix (independent review, 2026-10-26).
         self.dev_harness = W.resolve_developer_worker(a)
-        if not worker_available(self.dev_harness):
-            # fall back to the pool's first *available* entry rather than failing the whole run
-            self.dev_harness = self.pool[0][0]
         self.max_turns = int(a.get("max_turns", 40))
         self.timeout = float(a.get("worker_timeout_sec", 3600))
         self.template = a.get("command")

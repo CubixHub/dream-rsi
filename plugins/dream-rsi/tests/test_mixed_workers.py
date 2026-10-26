@@ -13,11 +13,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 from _util import init_toy_task, make_temp_dir, rmtree
+from test_dream_select import make_frozen_world, node, TINY_BETA_SWEEP
 
 from dream_rsi import cli
 from dream_rsi.state import State
 from dream_rsi import rollout as R
 from dream_rsi import workers as W
+from dream_rsi import dream as D
+from dream_rsi import engines as E
 from dream_rsi import report as REPORT
 from dream_rsi.tree import DiscoveryTree, read_json
 
@@ -151,6 +154,69 @@ class TestHarnessReportSummary(unittest.TestCase):
         self.assertIn("Per-harness summary", md)
         self.assertIn("| agy |", md)
         self.assertIn("| claude |", md)
+
+
+class TestDeveloperHarnessAttributionConsistency(unittest.TestCase):
+    """Blocker fix (independent review, 2026-10-26): resolve_developer_worker's availability
+    fallback must be the ONE place that decides this, so engines.HeadlessEngine (what actually
+    runs), dream.render_developer_prompt's recall harness, dream.accept_revision's
+    revision_accepted.harness, and memory_record's wiki tagging can never disagree."""
+
+    def setUp(self):
+        self.tmp = make_temp_dir()
+        self.root = os.path.join(self.tmp, ".dream-rsi")
+        self.task = init_toy_task(self.root, workers=2, rounds=2, replay_rounds=3, revisions=3,
+                                  beta_sweep=TINY_BETA_SWEEP)
+        self.task.data["agent"]["engine"] = "headless"
+        self.task.data["agent"]["worker"] = ["claude", "agy"]
+        self.task.data["agent"]["developer_worker"] = "agy"   # configured, but will be unavailable
+        self.task.save()
+
+    def tearDown(self):
+        rmtree(self.tmp)
+
+    def test_resolve_developer_worker_falls_through_to_available_pool_entry(self):
+        with _available({"claude"}):   # agy not on PATH
+            self.assertEqual(W.resolve_developer_worker(self.task["agent"]), "claude")
+
+    def test_headless_engine_agrees_with_resolve_developer_worker(self):
+        with _available({"claude"}):
+            engine = E.get_engine("headless", self.task)
+            self.assertEqual(engine.dev_harness, "claude")
+            self.assertEqual(engine.dev_harness, W.resolve_developer_worker(self.task["agent"]))
+
+    def test_prompt_render_recall_uses_the_same_fallback_harness(self):
+        base = R.baseline_score(self.task)
+        nodes = [node(0, 0, seq=0, score=base + 0.5)]
+        make_frozen_world(self.task, 1, nodes, branch_count=1, refine_count=0)
+        with _available({"claude"}):
+            D.start_dream(self.task, 1)
+            captured = {}
+            real = __import__("dream_rsi.memory", fromlist=["render_recall_section"]).render_recall_section
+
+            def spy(task, query, warn=None, harness="claude"):
+                captured["harness"] = harness
+                return ""
+            with mock.patch("dream_rsi.memory.render_recall_section", side_effect=spy):
+                D.prepare_revision(self.task, 1, 1)
+        self.assertEqual(captured.get("harness"), "claude")
+
+    def test_revision_accepted_harness_matches_what_would_actually_run(self):
+        base = R.baseline_score(self.task)
+        nodes = [node(0, 0, seq=0, score=base + 0.5)]
+        make_frozen_world(self.task, 1, nodes, branch_count=1, refine_count=0)
+        with _available({"claude"}):
+            D.start_dream(self.task, 1)
+            D.prepare_revision(self.task, 1, 1)
+            with open(self.task.policy_file(), "r", encoding="utf-8") as f:
+                incumbent_src = f.read()
+            vdir = D.version_dir(self.task, 1, 1)
+            with open(os.path.join(vdir, "policy.py"), "w", encoding="utf-8") as f:
+                f.write(incumbent_src)
+            logged = []
+            D.accept_revision(self.task, 1, 1, log=lambda event, **f: logged.append((event, f)))
+        rev = next(f for event, f in logged if event == "revision_accepted")
+        self.assertEqual(rev["harness"], "claude")   # not "agy" — agy was never actually available
 
 
 class TestResolveModelConsistencyWithEngine(unittest.TestCase):

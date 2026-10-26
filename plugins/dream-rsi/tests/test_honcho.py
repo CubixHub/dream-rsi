@@ -15,6 +15,16 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 from dream_rsi.honcho import HonchoLogger  # noqa: E402
+from dream_rsi.memory import DISABLE_ENV  # noqa: E402
+
+
+def _no_disable_env():
+    return os.environ.pop(DISABLE_ENV, None)
+
+
+def _restore_disable_env(saved):
+    if saved is not None:
+        os.environ[DISABLE_ENV] = saved
 
 
 class _RecordingHandler(BaseHTTPRequestHandler):
@@ -52,6 +62,14 @@ class TestHonchoLoggerDisabled(unittest.TestCase):
 
 
 class TestHonchoLoggerUnreachable(unittest.TestCase):
+    def setUp(self):
+        # this class tests enabled=True actually attempting a request (against an unreachable
+        # port); DREAMRSI_NO_MEMORY (set by run_tests.sh) would otherwise make that a no-op.
+        self._saved_disable = _no_disable_env()
+
+    def tearDown(self):
+        _restore_disable_env(self._saved_disable)
+
     def test_enabled_but_unreachable_returns_false_never_raises(self):
         logger = HonchoLogger("task", {"enabled": True, "base_url": "http://127.0.0.1:9"}, "/tmp/proj")
         try:
@@ -64,6 +82,7 @@ class TestHonchoLoggerUnreachable(unittest.TestCase):
 
 class TestHonchoLoggerLiveServer(unittest.TestCase):
     def setUp(self):
+        self._saved_disable = _no_disable_env()   # see TestHonchoLoggerUnreachable.setUp
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _RecordingHandler)
         self.server.requests = []
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -74,6 +93,7 @@ class TestHonchoLoggerLiveServer(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+        _restore_disable_env(self._saved_disable)
 
     def test_event_posts_setup_then_message_with_peer_id(self):
         logger = HonchoLogger("mytask", {"enabled": True, "base_url": self.base_url,

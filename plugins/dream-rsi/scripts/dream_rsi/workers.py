@@ -153,9 +153,21 @@ def resolve_worker_spec(agent_cfg: dict, cli_worker: str | None = None, env: dic
 
 def resolve_developer_worker(agent_cfg: dict) -> str:
     """Single harness for the dreaming phase: ``agent.developer_worker`` override, else the first
-    entry of the configured worker pool in its original order. No PATH check (naming only) — the
-    actual spawn path (``engines.HeadlessEngine``) re-validates availability before running anything."""
-    return agent_cfg.get("developer_worker") or pool_names(agent_cfg.get("worker", "claude"))[0]
+    entry of the configured worker pool in its original order, each checked for PATH availability
+    and falling through to the next candidate if not — the SAME fallback ``engines.HeadlessEngine``
+    applies before actually spawning anything. This one function is the single source of truth,
+    called both to decide what to run and to label provenance (prompt render, Honcho peer, `tree.
+    json`/`revision_accepted`/wiki tagging) — calling it twice must never disagree about the name.
+    Never raises: if nothing configured is available, returns the first configured candidate anyway
+    (naming never fails even when nothing can actually be spawned; that failure surfaces elsewhere,
+    at `HeadlessEngine.__init__`'s own `parse_worker_pool` call)."""
+    dw = agent_cfg.get("developer_worker")
+    pool = pool_names(agent_cfg.get("worker", "claude"))
+    candidates = ([dw] if dw else []) + pool
+    for name in candidates:
+        if worker_available(name):
+            return name
+    return candidates[0]
 
 
 def resolve_model(agent_cfg: dict, harness: str, role: str, override: str | None = None) -> str | None:
