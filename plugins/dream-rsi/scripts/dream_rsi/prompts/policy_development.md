@@ -272,6 +272,7 @@ cell id, score, or target into policy logic.
 `live_cycle_manifest.json` sidecars over raw replay outcomes for the per-iteration
 live trend. Never copy trace scores, targets, or cell ids into policy logic.
 
+$memory_recall
 ## The version you are revising
 
 $feedback
@@ -285,4 +286,12 @@ permanent starvation after repairable failures, and serial probes. Before finish
 verify trajectory-based ranking, the stated success semantics, non-automatic zero-valid
 closure, deterministic recovery competition, and portfolio-level stop. You may check your
 candidate before finishing with `dreamrsi replay --policy $method_file --world <world_dir>`
-(it prints the replay score and the trajectory; it runs no agents). Write nothing else.
+(it prints the replay score and the trajectory; it runs no agents).
+
+Also write `$lessons_file`: a JSON list of 0-5 objects `{"lesson", "kind": "procedural"|"factual"|
+"pitfall", "applies_when", "does_not_apply_when", "evidence", "confidence"}` distilling what you
+learned revising this policy (a scheduling rule that helped, a grid-planning mistake to avoid, a
+trace pattern worth watching for) for future dreaming rounds — on this task or others. Keep each
+`applies_when`/`does_not_apply_when` a procedural scope (when the lesson transfers), not a
+restatement of the lesson. Skip it if you have nothing durable to say; a missing or malformed file
+never fails your revision. Write nothing else beyond `$method_file` and `$lessons_file`.

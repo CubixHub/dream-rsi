@@ -232,12 +232,18 @@ def render_developer_prompt(task: Task, t: int, m_next: int, feedback_versions: 
             f"- {r['file']}: {r['reason']}" for r in rejected))
     outputs = candidate_files(task, t, m_next)
     method_file = outputs[0] if len(outputs) == 1 else " (one of) " + ", ".join(outputs)
+    lessons_file = os.path.join(version_dir(task, t, m_next), "lessons.json") if len(outputs) == 1 else \
+        " (one of) " + ", ".join(os.path.join(os.path.dirname(o), "lessons.json") for o in outputs)
+    from . import memory as M
+    from .state import log_event
+    recall = M.render_recall_section(task, M.build_recall_query(task, "exploration policy development"),
+                                     warn=lambda msg: log_event(task.log_file(), "memory_warning", message=msg))
     return tmpl.safe_substitute(
         method_file=method_file, history_dir=task.dream_dir(t), trace_pool=task.runs_dir(),
         baseline_policy=os.path.join(TEMPLATES_DIR, "policy_baseline.py"),
         beta1=task["beta1"], beta2=task["beta2"], pareto_lambda=task["pareto_lambda"],
         beta_sweep=task["beta_sweep"], wall_sec=task["policy_limits"]["wall_sec"],
-        feedback="\n\n".join(parts) or "(no feedback yet)",
+        feedback="\n\n".join(parts) or "(no feedback yet)", memory_recall=recall, lessons_file=lessons_file,
     )
 
 

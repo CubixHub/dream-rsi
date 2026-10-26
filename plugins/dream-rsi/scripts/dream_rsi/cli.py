@@ -36,12 +36,15 @@ def _task(args) -> Task:
 
 def _logger(task: Task):
     from .honcho import HonchoLogger, MILESTONES
+    from .memory_record import MemoryContext
     hl = HonchoLogger(task["name"], task.data.get("memory", {}).get("honcho"), task.project_dir)
+    mem = MemoryContext(task)
 
     def log(event, **f):
         log_event(task.log_file(), event, **f)
         if event in MILESTONES:
             hl.event(event, **f)
+        mem.on_event(event, **f)
     return log
 
 
@@ -394,6 +397,15 @@ def cmd_report(args):
     print(report_markdown(task, State(task.state_file())))
 
 
+def cmd_memory(args):
+    task = _task(args)
+    from . import memory as M
+    if args.memory_cmd == "check":
+        print(json.dumps(M.check(task), indent=2, default=str))
+    elif args.memory_cmd == "recall":
+        print(M.recall_preview(task, args.query))
+
+
 def cmd_loop(args):
     task = _task(args)
     if args.loop_cmd == "start":
@@ -479,6 +491,14 @@ def cmd_selftest(args):
     ns = argparse.Namespace(root=root, force=False, from_example="toy-task", name=None, eval_program=None, evaluate=None,
                             workers=3, rounds=3, replay_rounds=None, revisions=2, score_direction=None, engine="mock", model=None, worker=None)
     cmd_init(ns)
+    # selftest is a throwaway self-check, not a real run: never let an "auto"-enabled memory layer
+    # (reachable local Honcho/LLM Wiki + ambient workspace env vars from whatever project this runs
+    # inside) write real session/message/page data on the user's behalf.
+    selftest_task = Task.load(root)
+    selftest_task.data["memory"]["honcho"]["recall_enabled"] = False
+    selftest_task.data["memory"]["honcho"]["record_enabled"] = False
+    selftest_task.data["memory"]["llm_wiki"]["enabled"] = False
+    selftest_task.save()
     ns2 = argparse.Namespace(root=root, engine="mock", model=None, worker=None, iterations=2, max_steps=200, quiet=not args.verbose)
     cmd_run(ns2)
     task = Task.load(root)
@@ -528,6 +548,13 @@ def build_parser():
     st = sp.add_parser("status"); st.add_argument("--brief", action="store_true"); st.set_defaults(fn=cmd_status)
     sp.add_parser("report").set_defaults(fn=cmd_report)
     sp.add_parser("cancel").set_defaults(fn=cmd_cancel)
+
+    mem = sp.add_parser("memory", help="continual-learning memory layer (Honcho + LLM Wiki)")
+    msp = mem.add_subparsers(dest="memory_cmd", required=True)
+    msp.add_parser("check", help="reachability + resolved workspace/session/wiki project (no secrets)")
+    mr = msp.add_parser("recall", help="print what the recall section would inject into a prompt")
+    mr.add_argument("query")
+    mem.set_defaults(fn=cmd_memory)
 
     lp = sp.add_parser("loop"); lsp = lp.add_subparsers(dest="loop_cmd", required=True)
     ls = lsp.add_parser("start"); ls.add_argument("--iterations", type=int, required=True); ls.add_argument("--session-id", dest="session_id")

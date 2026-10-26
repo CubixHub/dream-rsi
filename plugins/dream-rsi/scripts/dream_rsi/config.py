@@ -40,7 +40,22 @@ DEFAULTS = {
     "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet",
               "max_turns": 40, "worker": "claude", "worker_model": None, "developer_worker_model": None,
               "worker_timeout_sec": 3600, "worker_args": [], "command": None},
-    "memory": {"honcho": {"enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None}},
+    "memory": {
+        "honcho": {
+            "enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None,
+            # continual-learning layer (memory.py/memory_record.py) — independent of the milestone
+            # logger above ("enabled"); "auto" = on when the server is reachable, no network = silent no-op.
+            "recall_enabled": "auto", "record_enabled": "auto", "user_peer": "user",
+            "discovery_peer": "claude-dream-discovery", "developer_peer": "claude-dream-developer",
+            "orchestrator_peer": "claude-dream-orchestrator", "top_k": 5, "timeout_sec": 5,
+        },
+        "llm_wiki": {
+            "enabled": "auto", "base_url": None, "project": None, "write_pages": True,
+            "pages_dir": "wiki/synthesis", "index_heading": None, "frontmatter_extra": {}, "top_k": 5,
+            "timeout_sec": 5,
+        },
+        "recall": {"max_chars": 3500},
+    },
     "extensions": {"paths": [], "screeners": [], "enrichers": [], "feedback": [], "candidate_screeners": [], "cell_order": None},
     "directions": [],
     "history_dirs": [],

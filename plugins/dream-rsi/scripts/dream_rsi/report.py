@@ -38,6 +38,11 @@ def brief(task: Task, st: State) -> str:
         parts.append(f"Dream: versions {vs}; awaiting={ds.get('awaiting')}; status={ds['status']}.")
     if st.get("last_error"):
         parts.append(f"Last error: {st['last_error']}")
+    from . import memory as M
+    mcfg = M.MemoryConfig.load(task)
+    parts.append(f"Memory: Honcho workspace='{mcfg.workspace}' session='{mcfg.session_id()}'"
+                 f"{' (dev workspace refused -> infra)' if mcfg.dev_refused else ''} "
+                 f"(`dreamrsi memory check` for reachability).")
     parts.append("Next: run `dreamrsi step` and perform the action it returns.")
     return " ".join(parts)
 
@@ -110,4 +115,10 @@ def report_markdown(task: Task, st: State) -> str:
                   f"score {_f(best_overall[1]['score'])} (raw {_f(best_overall[1]['raw_score'])})", ""]
     lines += ["## Current policy", "", f"- {task.policy_file()}",
               f"- {read_json(os.path.join(task.policies_dir(), 'current.json')) or {'label': 'baseline'}}", ""]
+    from . import memory as M
+    mcfg = M.MemoryConfig.load(task)
+    lines += ["## Memory", "", f"- Honcho workspace: `{mcfg.workspace}`" +
+              (" (dev workspace refused -> infra)" if mcfg.dev_refused else ""),
+              f"- Honcho session: `{mcfg.session_id()}`",
+              "- Run `dreamrsi memory check` for reachability and the resolved LLM Wiki project.", ""]
     return "\n".join(lines)

@@ -179,11 +179,15 @@ def render_exploration_prompt(task: Task, t: int, round_no: int, cid: str, node_
         guidance = f"Direction assigned to this branch: {dirs[b]}"
     hist = [task.iteration_dir(i) for i in range(1, t)] + [os.path.abspath(p) for p in task["history_dirs"]]
     history_dir = ", ".join(f"`{h}/attempts/`" if h.startswith(task.runs_dir()) else f"`{h}`" for h in hist) or "(no earlier iterations)"
+    from . import memory as M
+    from .state import log_event
+    recall = M.render_recall_section(task, M.build_recall_query(task, guidance),
+                                     warn=lambda msg: log_event(task.log_file(), "memory_warning", message=msg))
     return tmpl.safe_substitute(
         direction_guidance=guidance, node_dir=node_dir, attempts_dir=attempts_dir(task.iteration_dir(t)),
         history_dir=history_dir, baseline_dir=task.baseline_dir(), eval_program=task["eval_program"],
         problem_file=task.path(task["problem_file"]), parent_dir=parent_dir, cell_id=cid, branch=b,
-        attempt=a, iteration=t, round=round_no,
+        attempt=a, iteration=t, round=round_no, memory_recall=recall,
     )
 
 

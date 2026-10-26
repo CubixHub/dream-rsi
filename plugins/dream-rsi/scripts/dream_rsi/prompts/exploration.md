@@ -2,6 +2,8 @@ You must read every historical proposal before proposing or implementing a new s
 
 $direction_guidance
 
+$memory_recall
+
 Variables filled in by the calling system:
 
 - `node_dir` = `$node_dir` — your own attempt directory; exclude it when scanning sibling attempt dirs
@@ -36,7 +38,11 @@ The new idea must be a genuinely new mechanism, a new combination of previously-
 
 ## Files
 
-Write only `$node_dir/proposal.md` (mechanism, evidence from history, why it's not a repeat, expected benefit / risk) and `$node_dir/$eval_program`. Everything else is read-only. When both files are written, create the empty marker file `$node_dir/AGENT_DONE` and stop.
+Write only `$node_dir/proposal.md` (mechanism, evidence from history, why it's not a repeat, expected benefit / risk) and `$node_dir/$eval_program`. Everything else is read-only.
+
+Also write `$node_dir/lessons.json`: a JSON list of 0-5 objects `{"lesson", "kind": "procedural"|"factual"|"pitfall", "applies_when", "does_not_apply_when", "evidence", "confidence"}` distilling anything durable you learned from the history you read or from this attempt itself (a mechanism class that keeps failing a specific way, a parameter regime that works, a bug pattern worth flagging) that could help a future attempt on this task or a similar one. `applies_when`/`does_not_apply_when` should describe the procedural scope the lesson transfers under, not restate the lesson. Skip it if you have nothing durable to say; a missing or malformed file never fails your attempt.
+
+When `proposal.md`, `$eval_program`, and (optionally) `lessons.json` are written, create the empty marker file `$node_dir/AGENT_DONE` and stop.
 
 ## Note:
 

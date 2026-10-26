@@ -26,9 +26,12 @@ refused outputs). If you were only given its path, read it first.
    (≤ `max_parallelism`, no duplicates, only legal cells); `plan_grid` returns a `GridPlan` on every path;
    imports limited to `dream_rsi.policy_api`, `dream_rsi.observation_signal` and the listed stdlib modules.
    Anything else is rejected by a static gate and scores nothing.
-3. Write the **complete module** to the output path named in the prompt (`$method_file`). Nothing else:
-   no other files, no edits elsewhere. A short module docstring must state prefix signals, batch rule,
-   beta schedule, default-beta rationale, grid-planning rule, and safeguards.
+3. Write the **complete module** to the output path named in the prompt (`$method_file`). A short
+   module docstring must state prefix signals, batch rule, beta schedule, default-beta rationale,
+   grid-planning rule, and safeguards. Also write `$lessons_file` if you have something durable to say
+   (0-5 `{lesson, kind: procedural|factual|pitfall, applies_when, does_not_apply_when, evidence,
+   confidence}` objects about what helped or hurt this revision) — skip it otherwise; missing/malformed
+   `lessons.json` never fails the revision. Nothing else: no other files, no edits elsewhere.
 4. Before finishing you may verify your candidate with
    `dreamrsi replay --policy <output_file> --world <world_dir>` for one or two worlds listed in the prompt
    (zero agent calls). A `disqualified` status means fix the module; an `ok` status shows V, probes,
