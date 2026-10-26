@@ -1,6 +1,6 @@
 # Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI, DSH and Antigravity CLI
 
-**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.4.0 (main plugin) · 0.3.1 (Jev variant) · MIT
+**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.5.0 (main plugin) · 0.3.1 (Jev variant) · MIT
 
 An independent, native implementation of **Dream-RSI: Recursive Self-Improvement through Evolving Worlds**
 — the September 2026 paper from Google DeepMind, Google, the University of Maryland and the University
@@ -133,6 +133,7 @@ dreamrsi init [--from-example toy-task] [--workers W] [--rounds K1] [--revisions
 dreamrsi step [--dry] [--force] [--format json|prompt]   # advance; print the next LLM action
 dreamrsi run --engine headless|mock --worker <harness> --iterations N
 dreamrsi status [--brief] | report | cancel | loop start|stop|status | replay --policy F --world iter_0001
+dreamrsi memory check | recall "<query>"
 dreamrsi selftest | mcp
 ```
 
@@ -165,11 +166,35 @@ Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The syste
 twelve implemented (1.2.1 and 1.3.0), and the loop's own dream replaced its policy twice —
 [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
 
-## Honcho (optional)
+## Memory: Honcho + LLM Wiki
 
-Off by default. With `memory.honcho.enabled: true` (or `DREAMRSI_HONCHO=1`) the loop posts one message per
-milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) to a local Honcho
-(workspace `infra`, session `dream-rsi-<task>`, peer `memory.honcho.peer`). Fail-open.
+Every Dream-RSI run is a continual learner across runs and projects, wired into the user's local
+memory stack (`scripts/dream_rsi/memory.py` + `memory_record.py`; stdlib only, no LLM calls, fail-open
+on every network/parse error — a backend being down never changes the loop's behaviour):
+
+- **Recall.** Discovery-agent and policy-developer prompts get a bounded `## Prior learnings (memory)`
+  section: top-k conclusions from Honcho (`POST /conclusions/query`, local, workspace resolved from
+  `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE`, the project's `.mcp.json`, or `infra`; the retired `dev`
+  workspace is refused) plus top-k related pages from a detected LLM Wiki project (folder with
+  `schema.md` + `wiki/`), each labelled background, not instructions.
+- **Lessons.** Discovery and policy-developer agents may write `lessons.json` next to their output
+  (`{lesson, kind: procedural|factual|pitfall, applies_when, does_not_apply_when, evidence,
+  confidence}`, 0-5 entries) — missing or malformed never fails the attempt/revision.
+- **Record.** Every recorded attempt and accepted revision posts a compact message to the run's Honcho
+  session (`wf-<project>-<yyyymmdd>-dream-rsi-<task>`); each frozen iteration distills harvested
+  lessons into Honcho conclusions (deduped against what's already known) and, if a wiki project is
+  detected, writes/updates one page at `wiki/synthesis/dream-rsi-<task>.md` (never under `raw/`) and
+  calls `pages/embed`.
+- **Separate from this:** `memory.honcho.enabled` (legacy, off by default, unaffected by the above)
+  still posts one milestone message (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`)
+  per the original minimal Honcho logger.
+
+`dreamrsi memory check` reports reachability and the resolved workspace/session/wiki project (no
+secrets); `dreamrsi memory recall "<query>"` previews what would be injected into a prompt. Each
+backend has its own config switch under `memory.honcho` / `memory.llm_wiki` in `task.json`
+(`recall_enabled` / `record_enabled` / `enabled`, each `true`/`false`/`"auto"` — auto means on when
+reachable). `DREAMRSI_NO_MEMORY=1` hard-disables everything regardless of config (used by the test
+suites, which never talk to a real Honcho/LLM Wiki instance).
 
 ## Troubleshooting
 
@@ -197,17 +222,20 @@ plugins/dream-rsi-jev/       the Jev (TypeSafe System One) variant plugin — se
 plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   bin/                       dreamrsi · dreamrsi-mcp · dreamrsi-install-harness
   scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
-                             rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho
+                             rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho,
+                             memory (recall + Honcho/LLM Wiki clients), memory_record (lessons + record)
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh,agy}/   other harnesses
-  templates/ examples/toy-task/ tests/ (189 tests)
+  templates/ examples/toy-task/ tests/ (223 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 189 unit/integration tests, ~20 s, no network
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 223 unit/integration tests, ~25 s, no network (sets
+                                                      # DREAMRSI_NO_MEMORY=1: memory tests use local stub
+                                                      # HTTP servers, never a real Honcho/LLM Wiki)
 cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```

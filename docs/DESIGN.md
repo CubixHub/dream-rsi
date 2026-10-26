@@ -153,9 +153,15 @@ Per the user's global routing: main session orchestrates; discovery agents defau
 policy developer default `sonnet` (configurable, e.g. `opus` when the user allows). No model is
 hard-coded in agent bodies; `task.json` decides.
 
-### D10. Memory integration is optional and off the critical path
-The run directory is the ground truth. `dreamrsi report` emits Markdown; a `--honcho` flag in the
-command docs suggests saving conclusions, but nothing in the loop depends on Honcho/Cognee/LLM Wiki.
+### D10. Memory integration is deep but still off the critical path
+The run directory remains the ground truth; `memory.py`/`memory_record.py` (1.5.0) make every run a
+continual learner across runs and projects by recalling Honcho conclusions + LLM Wiki pages into
+discovery/policy-developer prompts and recording harvested `lessons.json` back as Honcho
+messages/conclusions and a per-run wiki page (ARCHITECTURE.md "Memory layer"). Every call is
+stdlib HTTP with a short timeout, wrapped so a failure degrades to a no-op and one `log.jsonl`
+warning — the step state machine, replay, scoring and selection never read or depend on memory
+state. `DREAMRSI_NO_MEMORY=1` hard-disables it (used by the test suites); the separate, pre-existing
+`memory.honcho` milestone logger (D7-adjacent, minimal, off by default) is unchanged.
 
 ## 4. Deviations and PAPER-GAPs (marked `PAPER-GAP:` in code)
 

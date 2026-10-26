@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki)
+- New `memory.py` (recall) and `memory_record.py` (record) — stdlib HTTP, no LLM calls, fail-open:
+  discovery/policy-developer prompts get a bounded `## Prior learnings (memory)` section from Honcho
+  conclusions + LLM Wiki page search; agents may write `lessons.json` (`{lesson, kind, applies_when,
+  does_not_apply_when, evidence, confidence}`) alongside their output; every recorded attempt/revision
+  posts a Honcho message, every frozen iteration distills lessons into deduped Honcho conclusions and
+  syncs one LLM Wiki page per run (`wiki/synthesis/dream-rsi-<task>.md`, never under `raw/`).
+- Honcho workspace resolution: `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE` env, else the project's
+  `.mcp.json`, else `infra`; the retired `dev` workspace is refused and falls back to `infra`.
+- New CLI: `dreamrsi memory check` (reachability + resolved workspace/session/wiki project, no
+  secrets), `dreamrsi memory recall "<query>"` (prints what would be injected). `dreamrsi status` /
+  `report` and the SessionStart hook surface the resolved Honcho workspace/session (and, in the hook,
+  the detected wiki project).
+- `task.json` gains a `memory.honcho.{recall_enabled,record_enabled,...}` and `memory.llm_wiki.*`
+  block (each `true`/`false`/`"auto"` — auto means on when reachable), written by `dream-rsi:init`.
+  `DREAMRSI_NO_MEMORY=1` hard-disables every backend regardless of config.
+- `prompts/exploration.md` and `prompts/policy_development.md` gain `$memory_recall` and (developer
+  prompt) `$lessons_file`; `agents/discovery-agent.md`, `agents/policy-developer.md` and the
+  Kimi/kimi-cli integration prompt copies document the optional `lessons.json` output (missing/
+  malformed never fails the attempt/revision). The Antigravity CLI (`agy`) agents are generated from
+  the base agent files at install time and inherit this automatically; the jev variant renders no
+  prompts of its own and inherits both halves through the shared rendering path.
+- Self-discovered during implementation: a reachable local Honcho/LLM Wiki plus ambient
+  `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE` env vars (set by whatever project a shell happens to be
+  wired to) made the default `"auto"` memory layer write real session/message data during ordinary
+  test runs. Fixed with a hard `DREAMRSI_NO_MEMORY=1` kill-switch (set by both `run_tests.sh` scripts)
+  plus hermetic defaults in the test helpers and `dreamrsi selftest`; 27 new tests against local stub
+  HTTP servers (223 main tests total).
+
 ## 1.4.0 — 2026-09-21 (Antigravity CLI; Jev variant 0.3.1)
 - **Antigravity CLI (`agy`)** support: `dreamrsi-install-harness agy` builds the plugin directory
   `~/.gemini/config/plugins/dream-rsi/` (skills, `dream-rsi-orchestrator` main agent, `dream-rsi-discovery` and

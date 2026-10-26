@@ -1,6 +1,6 @@
 {
   "name": "dream-rsi",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Recursive self-improvement of exploration policies (Dream-RSI, arXiv:2609.14858) as a native Claude Code agentic loop: online explore with parallel discovery agents, freeze discovery trees into replay simulators, dream over them to rewrite the exploration policy, redeploy. Also integrates with Codex CLI, Kimi Code CLI, kimi-cli and DSH via an MCP server and per-harness installer.",
   "_note": "Root manifest for the Antigravity CLI (agy plugin install/validate); Claude Code reads .claude-plugin/plugin.json."
 }

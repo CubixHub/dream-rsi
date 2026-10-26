@@ -26,29 +26,56 @@
 │ ast_gate.py: static allowlist for model-written policy code                            │
 │ engines/: mock.py, headless.py (claude -p) — for `dreamrsi run` outside a session      │
 │ report.py, log.py                                                                     │
+│ memory.py: recall (Honcho conclusions + LLM Wiki search) rendered into PROMPT.md       │
+│ memory_record.py: lessons.json harvest -> Honcho messages/conclusions + wiki page sync │
 └────────────────────────────────────────────────────────────────────────────────────────┘
-           ▲ files only ▼
+           ▲ files only ▼                        │ HTTP, fail-open ▼
 .dream-rsi/{task.json, policies/, runs/iter_N/{tree.json, attempts/…}, dreams/iter_N/…, state.json}
+                                      Honcho (local, workspace/session resolved) · LLM Wiki (local app)
 ```
+
+## Memory layer (continual learning across runs/projects)
+
+`memory.py` (recall) and `memory_record.py` (record) are stdlib HTTP clients, wired in two places:
+
+1. **Recall, at prompt render.** `rollout.render_exploration_prompt` and `dream.render_developer_prompt`
+   call `memory.render_recall_section` and substitute it into the `$memory_recall` placeholder in
+   `prompts/exploration.md` / `prompts/policy_development.md`. Bounded (`memory.recall.max_chars`),
+   labelled as background, never blocks or changes the deterministic step state machine.
+2. **Record, from the existing event log.** `cli._logger`'s `log()` closure — the same one `rollout.py`
+   and `dream.py` already call for `round_recorded`/`revision_accepted`/`iteration_frozen`/`run_done` —
+   also calls `memory_record.MemoryContext.on_event`, which re-reads the attempt/version dirs it needs
+   (`lessons.json`, `proposal.md`) from the already-written run directory. Neither `rollout.py` nor
+   `dream.py` imports the memory layer directly.
+
+Both halves are fail-open: any network/auth/parse error is caught, one `memory_warning` line is
+appended to `log.jsonl`, and the loop continues exactly as if memory were disabled. `dreamrsi memory
+check`/`recall` and `DREAMRSI_NO_MEMORY=1` are described in the README's "Memory" section.
 
 ## Sequence: one outer iteration
 
 1. `step` → phase `explore`, no `runs/iter_t` → create it; call `plan_grid` (sandboxed) with
    history manifests → `tree.json` with grid; state.substep=`round`.
 2. `step` → run online stepper: `solve()` replays executed rounds, emits `pending_batch.json`
-   → materialize node dirs (copy parent/baseline workspace, render PROMPT.md) → return
-   `spawn_discovery`.
-3. Claude spawns W agents (background, one message) and waits.
+   → materialize node dirs (copy parent/baseline workspace, render PROMPT.md, with `$memory_recall`
+   filled by `memory.render_recall_section`) → return `spawn_discovery`.
+3. Claude spawns W agents (background, one message) and waits; each may write `lessons.json`
+   alongside its artifact.
 4. `step` → detects `pending_batch.json`; evaluates each cell (`AGENT_DONE` present or not: missing
-   artifact ⇒ `no_artifact`), records nodes (round k), deletes pending → back to 2.
-   Ends when stepper exits normally (empty batch / K1) → finalize: freeze `tree.json`, write
-   manifest, append world to pool; phase=`dream`.
+   artifact ⇒ `no_artifact`), records nodes (round k) — `log("round_recorded", ...)` fans out to
+   `memory_record.MemoryContext` (harvests `lessons.json`, posts an attempt message) — deletes
+   pending → back to 2. Ends when stepper exits normally (empty batch / K1) → finalize: freeze
+   `tree.json`, write manifest, append world to pool; phase=`dream` —
+   `log("iteration_frozen", ...)` posts an iteration summary, distills lessons into Honcho
+   conclusions (deduped), and syncs the run's LLM Wiki page.
 5. `step` → dream start: copy incumbent to `dreams/iter_t/v0/policy.py`; replay v0 over all
-   worlds; write feedback; render `v1/PROMPT.md`; return `spawn_developer`.
-6. Claude spawns policy-developer; it writes `v1/policy.py`.
-7. `step` → AST-gate + replay v1 (+ sweep); feedback; if `m+1 < M` render next prompt → 6; else
-   select → `selection.json`, copy winner to `policies/policy.py`, history; iteration += 1;
-   phase=`explore` (or `done` if `completed == target`).
+   worlds; write feedback; render `v1/PROMPT.md` (also with `$memory_recall` + a `$lessons_file`
+   path); return `spawn_developer`.
+6. Claude spawns policy-developer; it writes `v1/policy.py` and optionally `v1/lessons.json`.
+7. `step` → AST-gate + replay v1 (+ sweep); feedback; `log("revision_accepted", ...)` harvests the
+   accepted version's `lessons.json`; if `m+1 < M` render next prompt → 6; else select →
+   `selection.json`, copy winner to `policies/policy.py`, history; iteration += 1; phase=`explore`
+   (or `done`, which also syncs the final wiki page, if `completed == target`).
 
 ## Hook flow (self-continuation)
 Claude ends its turn → Stop hook → `loop.local.json` matches session? → `dreamrsi step --dry
