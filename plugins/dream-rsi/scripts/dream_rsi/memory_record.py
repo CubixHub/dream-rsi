@@ -133,15 +133,17 @@ class MemoryContext:
         sid = self.cfg.session_id()
         for res in f.get("results") or []:
             cell = res.get("cell")
+            harness = res.get("harness") or "claude"
             node_dir = os.path.join(self.task.iteration_dir(t), "attempts", cell)
             lessons = harvest_lessons(node_dir, self.warn)
-            content = (f"[attempt {cell}] iter={t} round={f.get('round')} score={res.get('score')} "
+            content = (f"[attempt {cell}] iter={t} round={f.get('round')} harness={harness} score={res.get('score')} "
                        f"fail_class={res.get('fail_class')} mechanism: {_mechanism_excerpt(node_dir)}")
             if lessons:
                 content += " | lessons: " + "; ".join(l["lesson"] for l in lessons[:5])
-            self.hc.add_message(sid, self.cfg.discovery_peer, content,
-                                {"event": "attempt", "iteration": t, "cell": cell, "score": res.get("score"),
-                                 "fail_class": res.get("fail_class"), "lesson_count": len(lessons)})
+            self.hc.add_message(sid, self.cfg.discovery_peer_for(harness), content,
+                                {"event": "attempt", "iteration": t, "cell": cell, "harness": harness,
+                                 "score": res.get("score"), "fail_class": res.get("fail_class"),
+                                 "lesson_count": len(lessons)})
 
     def _on_revision_accepted(self, f: dict) -> None:
         if not self.cfg.honcho_recording_enabled(self.hc):
@@ -153,37 +155,17 @@ class MemoryContext:
             return
         from .dream import version_dir
         vdir = version_dir(self.task, t, m)
+        harness = f.get("harness") or "claude"
         lessons = harvest_lessons(vdir, self.warn)
-        content = f"[policy revision {version}] iter={t} V={f.get('V')} disqualified={f.get('disqualified') or 'no'}"
+        content = (f"[policy revision {version}] iter={t} harness={harness} V={f.get('V')} "
+                   f"disqualified={f.get('disqualified') or 'no'}")
         if lessons:
             content += " | lessons: " + "; ".join(l["lesson"] for l in lessons[:5])
-        self.hc.add_message(self.cfg.session_id(), self.cfg.developer_peer, content,
-                            {"event": "revision", "iteration": t, "version": version, "V": f.get("V"),
-                             "lesson_count": len(lessons)})
+        self.hc.add_message(self.cfg.session_id(), self.cfg.developer_peer_for(harness), content,
+                            {"event": "revision", "iteration": t, "version": version, "harness": harness,
+                             "V": f.get("V"), "lesson_count": len(lessons)})
 
     # ---- per-iteration summary + conclusions + wiki page -----------------------------------
-    def _collect_run_lessons(self) -> list[dict]:
-        out = []
-        runs = self.task.runs_dir()
-        if os.path.isdir(runs):
-            for it in sorted(os.listdir(runs)):
-                attempts = os.path.join(runs, it, "attempts")
-                if not os.path.isdir(attempts):
-                    continue
-                for cell in sorted(os.listdir(attempts)):
-                    out += harvest_lessons(os.path.join(attempts, cell))
-        dreams = self.task.dreams_dir()
-        if os.path.isdir(dreams):
-            for it in sorted(os.listdir(dreams)):
-                itdir = os.path.join(dreams, it)
-                if not os.path.isdir(itdir):
-                    continue
-                for v in sorted(os.listdir(itdir)):
-                    vdir = os.path.join(itdir, v)
-                    if os.path.isdir(vdir):
-                        out += harvest_lessons(vdir)
-        return out
-
     def _on_iteration_frozen(self, f: dict) -> None:
         t = f.get("iteration")
         manifest = f.get("manifest") or {}
@@ -243,9 +225,31 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "x"
 
 
+def _harvest_lessons_tagged(attempts_dir: str) -> list[dict]:
+    """Harvest every cell's lessons.json under ``attempts_dir`` and tag each with that cell's
+    recorded harness (contribution record, 1.5.0) by loading the iteration's ``tree.json``."""
+    from .tree import DiscoveryTree
+    from .rollout import tree_path
+    it_dir = os.path.dirname(attempts_dir)
+    tree = None
+    try:
+        tree = DiscoveryTree.load(tree_path(it_dir))
+    except (OSError, ValueError):
+        pass
+    out = []
+    for cell in sorted(os.listdir(attempts_dir)):
+        node = tree.get(cell) if tree else None
+        harness = node.harness if node else "claude"
+        for l in harvest_lessons(os.path.join(attempts_dir, cell)):
+            out.append({**l, "harness": harness})
+    return out
+
+
 # ---------------------------------------------------------------------------- wiki page content
 def build_run_page(task) -> tuple[str, str]:
     from .rollout import list_frozen_worlds, manifest_path
+    from . import workers as W
+    dev_harness = W.resolve_developer_worker(task["agent"])
     title = f"Dream-RSI run: {task['name']}"
     lines = [f"# {title}", "", f"Run directory: `{task.root}`", ""]
     worlds = list_frozen_worlds(task)
@@ -276,8 +280,7 @@ def build_run_page(task) -> tuple[str, str]:
         for it in sorted(os.listdir(task.runs_dir())):
             attempts = os.path.join(task.runs_dir(), it, "attempts")
             if os.path.isdir(attempts):
-                for cell in sorted(os.listdir(attempts)):
-                    lessons += harvest_lessons(os.path.join(attempts, cell))
+                lessons += _harvest_lessons_tagged(attempts)
     if os.path.isdir(task.dreams_dir()):
         for it in sorted(os.listdir(task.dreams_dir())):
             itdir = os.path.join(task.dreams_dir(), it)
@@ -285,23 +288,23 @@ def build_run_page(task) -> tuple[str, str]:
                 for v in sorted(os.listdir(itdir)):
                     vdir = os.path.join(itdir, v)
                     if os.path.isdir(vdir):
-                        lessons += harvest_lessons(vdir)
+                        lessons += [{**l, "harness": dev_harness} for l in harvest_lessons(vdir)]
     pitfalls = [l for l in lessons if l["kind"] == "pitfall"]
     if pitfalls:
         lines += ["## Failure modes to avoid", ""]
         for l in _dedupe_new([p["lesson"] for p in pitfalls])[:20]:
             lines.append(f"- {l}")
         lines.append("")
-    lines += ["## Lessons", "", "| kind | lesson | applies when | does not apply when | confidence |",
-              "|---|---|---|---|---|"]
+    lines += ["## Lessons", "", "| harness | kind | lesson | applies when | does not apply when | confidence |",
+              "|---|---|---|---|---|---|"]
     seen: list[str] = []
     for l in lessons:
         key = l["lesson"].lower()
         if any(difflib.SequenceMatcher(None, key, s).ratio() > 0.92 for s in seen):
             continue
         seen.append(key)
-        lines.append(f"| {l['kind']} | {l['lesson']} | {l['applies_when']} | {l['does_not_apply_when']} | "
-                     f"{l['confidence'] if l['confidence'] is not None else ''} |")
+        lines.append(f"| {l.get('harness', 'claude')} | {l['kind']} | {l['lesson']} | {l['applies_when']} | "
+                     f"{l['does_not_apply_when']} | {l['confidence'] if l['confidence'] is not None else ''} |")
     lines.append("")
     return title, "\n".join(lines)
 

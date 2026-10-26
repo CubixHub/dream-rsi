@@ -135,19 +135,34 @@ def materialize_batch(task: Task, t: int, batch: list[str], round_index: int) ->
     if existing and existing.get("cells") == list(batch):
         return existing
     tree = DiscoveryTree.load(tree_path(it_dir))
+    from . import workers as W
+    # Mixed worker pool (1.5.0): only the headless engine can actually run a different CLI per cell —
+    # in-session engines (subagents/teammates/workflow) are always "claude" (the session itself), so
+    # the pool is only expanded when it could be acted on. Computed here (once, deterministically by
+    # position in the batch) so recall, the headless engine, and the recorded Node.harness all agree.
+    agent_cfg = task["agent"]
+    if agent_cfg.get("engine") == "headless":
+        from .state import log_event
+        warn = lambda msg: log_event(task.log_file(), "memory_warning", message=msg)  # noqa: E731
+        expanded = W.expand_pool(W.parse_worker_pool(agent_cfg.get("worker", "claude"), warn=warn))
+    else:
+        expanded = ["claude"]
     cells = []
-    for cid in batch:
+    for idx, cid in enumerate(batch):
         b, a = parse_cell(cid)
         node_dir = os.path.join(attempts_dir(it_dir), cid)
         parent_dir = task.baseline_dir() if a == 0 else os.path.join(attempts_dir(it_dir), cell_id(b, a - 1))
         if not os.path.isdir(node_dir):
             os.makedirs(node_dir, exist_ok=True)
             _copy_workspace(parent_dir, node_dir)
-        prompt = render_exploration_prompt(task, t, round_index + 1, cid, node_dir, parent_dir, tree)
+        harness = W.pick_worker(expanded, idx)
+        harness_model = W.resolve_model(agent_cfg, harness, "discovery")
+        prompt = render_exploration_prompt(task, t, round_index + 1, cid, node_dir, parent_dir, tree, harness=harness)
         with open(os.path.join(node_dir, "PROMPT.md"), "w", encoding="utf-8") as f:
             f.write(prompt)
         cells.append({"cell": cid, "branch": b, "attempt": a, "node_dir": node_dir, "parent_dir": parent_dir,
-                      "prompt_file": os.path.join(node_dir, "PROMPT.md"),
+                      "prompt_file": os.path.join(node_dir, "PROMPT.md"), "harness": harness,
+                      "harness_model": harness_model,
                       "initial_hash": artifact_hash(os.path.join(node_dir, task["eval_program"]))})
     pending = {"iteration": t, "round": round_index + 1, "cells": list(batch), "detail": cells,
                "created_at": now_iso()}
@@ -169,7 +184,7 @@ def _copy_workspace(src_dir: str, dst_dir: str) -> None:
 
 
 def render_exploration_prompt(task: Task, t: int, round_no: int, cid: str, node_dir: str, parent_dir: str,
-                              tree: DiscoveryTree) -> str:
+                              tree: DiscoveryTree, harness: str = "claude") -> str:
     with open(os.path.join(PROMPTS_DIR, "exploration.md"), "r", encoding="utf-8") as f:
         tmpl = string.Template(f.read())
     b, a = parse_cell(cid)
@@ -181,7 +196,7 @@ def render_exploration_prompt(task: Task, t: int, round_no: int, cid: str, node_
     history_dir = ", ".join(f"`{h}/attempts/`" if h.startswith(task.runs_dir()) else f"`{h}`" for h in hist) or "(no earlier iterations)"
     from . import memory as M
     from .state import log_event
-    recall = M.render_recall_section(task, M.build_recall_query(task, guidance),
+    recall = M.render_recall_section(task, M.build_recall_query(task, guidance), harness=harness,
                                      warn=lambda msg: log_event(task.log_file(), "memory_warning", message=msg))
     return tmpl.safe_substitute(
         direction_guidance=guidance, node_dir=node_dir, attempts_dir=attempts_dir(task.iteration_dir(t)),
@@ -359,9 +374,10 @@ def evaluate_pending(task: Task, t: int, log=None, parallelism: int | None = Non
                     raw_score=v["raw_score"], valid=bool(v["valid"]), evaluated=bool(v["evaluated"]),
                     fail_class=v["fail_class"], error=v["error"], metrics=v["metrics"], tags=list(v.get("tags") or []),
                     artifact_hash=artifact_hash(os.path.join(node_dir, task["eval_program"])),
-                    agent_calls=1, cost={"eval_sec": v.get("elapsed_sec")})
+                    agent_calls=1, cost={"eval_sec": v.get("elapsed_sec")},
+                    harness=c.get("harness", "claude"), harness_model=c.get("harness_model"))
         tree.add(node)
-        results.append({"cell": cid, "score": node.score, "fail_class": node.fail_class})
+        results.append({"cell": cid, "score": node.score, "fail_class": node.fail_class, "harness": node.harness})
     tree.save(tree_path(it_dir))
     rs["executed_batches"].append(list(p["cells"]))
     rs["rounds"] = len(rs["executed_batches"])

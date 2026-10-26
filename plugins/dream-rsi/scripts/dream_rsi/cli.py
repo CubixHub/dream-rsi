@@ -228,7 +228,8 @@ def _spawn_discovery(task: Task, st: State, t: int, p: dict, waiting: bool, dry:
     for c in p["detail"]:
         cells.append({"cell": c["cell"], "branch": c["branch"], "attempt": c["attempt"], "node_dir": c["node_dir"],
                       "prompt_file": c["prompt_file"], "agent_done": c.get("agent_done", False),
-                      "has_artifact": c.get("has_artifact", False)})
+                      "has_artifact": c.get("has_artifact", False), "harness": c.get("harness", "claude"),
+                      "harness_model": c.get("harness_model")})
     todo = [c for c in cells if not (c["agent_done"] or c["has_artifact"])] if waiting else cells
     msg = ("Some cells have no AGENT_DONE/artifact yet. Spawn (or re-spawn) agents for the listed cells, wait for "
            "them, then run `dreamrsi step` again. Use `dreamrsi step --force` to evaluate as-is (missing artifacts score as failures)."
@@ -321,6 +322,11 @@ def cmd_init(args):
         data["agent"]["model"] = args.model
     if getattr(args, "worker", None):
         data["agent"]["worker"] = args.worker
+    elif os.environ.get("DREAMRSI_DEFAULT_WORKER") and \
+            data["agent"].get("worker", DEFAULTS["agent"]["worker"]) == DEFAULTS["agent"]["worker"]:
+        # DREAMRSI_DEFAULT_WORKER only steers *new* task.json scaffolding (--worker on the CLI, or an
+        # existing task's own agent.worker, always wins); the plugin's built-in default stays "claude".
+        data["agent"]["worker"] = os.environ["DREAMRSI_DEFAULT_WORKER"]
     atomic_write_json(os.path.join(root, "task.json"), data)
     pol = os.path.join(root, "policies", "policy.py")
     if not os.path.isfile(pol) or args.force:
@@ -533,7 +539,8 @@ def build_parser():
     a.add_argument("--workers", type=int); a.add_argument("--rounds", type=int); a.add_argument("--replay-rounds", dest="replay_rounds", type=int)
     a.add_argument("--revisions", type=int); a.add_argument("--score-direction", dest="score_direction", choices=["max", "min"])
     a.add_argument("--engine", choices=["subagents", "teammates", "headless", "mock", "workflow"]); a.add_argument("--model")
-    a.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
+    a.add_argument("--worker", help="single name, comma-separated list, or 'name:weight,...' for a mixed pool "
+                                    "(e.g. claude,agy or claude:2,agy:1); see agent.worker in task.json")
     a.add_argument("--from-example", dest="from_example"); a.add_argument("--force", action="store_true")
     a.set_defaults(fn=cmd_init)
 
@@ -577,7 +584,7 @@ def build_parser():
 
     rn = sp.add_parser("run", help="run the loop with the mock or headless engine (no Claude session needed)")
     rn.add_argument("--iterations", type=int, default=1); rn.add_argument("--engine", choices=["mock", "headless"])
-    rn.add_argument("--model"); rn.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
+    rn.add_argument("--model"); rn.add_argument("--worker", help="single name or a mixed pool, e.g. claude,agy or claude:2,agy:1")
     rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
     rn.add_argument("--quiet", action="store_true"); rn.set_defaults(fn=cmd_run)
 

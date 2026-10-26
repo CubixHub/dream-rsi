@@ -71,6 +71,28 @@ def _jev_cost(task: Task) -> dict:
     return agg
 
 
+def _harness_summary(task: Task) -> dict:
+    """Contribution record (DiscoveryRSI, arXiv:2610.23839 — 1.5.0): per-harness attempts/valid
+    rate/best/mean score, aggregated over every frozen world plus the live (in-progress) iteration
+    if one exists, so credit is attributable to the history that produced it."""
+    agg: dict = {}
+    dirs = list(list_frozen_worlds(task))
+    state = read_json(task.state_file()) or {}
+    live = task.iteration_dir(state.get("iteration", 1)) if state else None
+    if live and live not in dirs and os.path.isfile(tree_path(live)):
+        dirs.append(live)
+    for wd in dirs:
+        tree = DiscoveryTree.load(tree_path(wd))
+        for node in tree.nodes():
+            a = agg.setdefault(node.harness, {"attempts": 0, "valid": 0, "best": None, "scores": []})
+            a["attempts"] += 1
+            a["valid"] += 1 if node.valid else 0
+            if node.score is not None:
+                a["scores"].append(node.score)
+                a["best"] = node.score if a["best"] is None else max(a["best"], node.score)
+    return agg
+
+
 def report_markdown(task: Task, st: State) -> str:
     lines = [f"# Dream-RSI report — {task['name']}", "",
              f"Iterations completed: {st['completed_iterations']} / target {st['target_iterations']} · phase: {st['phase']}", ""]
@@ -115,6 +137,16 @@ def report_markdown(task: Task, st: State) -> str:
                   f"score {_f(best_overall[1]['score'])} (raw {_f(best_overall[1]['raw_score'])})", ""]
     lines += ["## Current policy", "", f"- {task.policy_file()}",
               f"- {read_json(os.path.join(task.policies_dir(), 'current.json')) or {'label': 'baseline'}}", ""]
+    harness_agg = _harness_summary(task)
+    if len(harness_agg) > 1 or (harness_agg and "claude" not in harness_agg):
+        # only worth a table once more than one harness has actually run (mixed pool, 1.5.0)
+        lines += ["## Per-harness summary", "", "| harness | attempts | valid rate | best score | mean score |",
+                  "|---|---|---|---|---|"]
+        for h, a in sorted(harness_agg.items()):
+            valid_rate = a["valid"] / a["attempts"] if a["attempts"] else 0.0
+            mean = sum(a["scores"]) / len(a["scores"]) if a["scores"] else None
+            lines.append(f"| {h} | {a['attempts']} | {valid_rate:.0%} | {_f(a['best'])} | {_f(mean)} |")
+        lines.append("")
     from . import memory as M
     mcfg = M.MemoryConfig.load(task)
     lines += ["## Memory", "", f"- Honcho workspace: `{mcfg.workspace}`" +

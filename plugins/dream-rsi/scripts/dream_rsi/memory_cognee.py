@@ -159,7 +159,8 @@ def lock_status(run_root: str) -> dict:
 def build_ingest_materials(task, scope: str = "end_of_run", iteration: int | None = None) -> list[tuple[str, str]]:
     """Durable artifacts only — iteration summaries, winning proposals, harvested lessons rendered
     as text — never the whole node trees. Returns ``[(filename, text), ...]``."""
-    from .memory_record import build_run_page, harvest_lessons   # lazy: memory_record imports this module
+    # lazy: memory_record imports this module at its own top level, so this stays function-local
+    from .memory_record import build_run_page, _harvest_lessons_tagged
     if scope != "per_iteration" or iteration is None:
         title, body = build_run_page(task)
         return [("dream-rsi-run-summary.md", f"# {title}\n\n{body}")]
@@ -170,14 +171,14 @@ def build_ingest_materials(task, scope: str = "end_of_run", iteration: int | Non
     attempts = os.path.join(wd, "attempts")
     if os.path.isdir(attempts):
         for cell in sorted(os.listdir(attempts)):
-            node_dir = os.path.join(attempts, cell)
-            prop = os.path.join(node_dir, "proposal.md")
+            prop = os.path.join(attempts, cell, "proposal.md")
             if os.path.isfile(prop):
                 with open(prop, "r", encoding="utf-8") as f:
                     text = f.read()
                 lines += [f"## Attempt {cell}", "", " ".join(text.split())[:1000], ""]
-            for l in harvest_lessons(node_dir):
-                lines.append(f"- [{l['kind']}] {l['lesson']} (applies when: {l['applies_when']})")
+        for l in _harvest_lessons_tagged(attempts):   # harness-tagged (contribution record, 1.5.0)
+            lines.append(f"- [{l.get('harness', 'claude')}/{l['kind']}] {l['lesson']} "
+                         f"(applies when: {l['applies_when']})")
     return [(f"dream-rsi-iter-{iteration:04d}-summary.md", "\n".join(lines))]
 
 

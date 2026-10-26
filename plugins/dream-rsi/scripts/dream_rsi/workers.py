@@ -72,6 +72,106 @@ def worker_available(worker: str) -> bool:
     return True if worker == "custom" else shutil.which(exe or "") is not None
 
 
+# ---------------------------------------------------------------------------- mixed worker pool (1.5.0)
+def _parse_pool_items(spec) -> list:
+    """``spec`` -> ``[(name, weight), ...]`` with no validation/availability check. Accepts a single
+    worker name, a comma-separated string (optionally ``name:weight`` per token, e.g.
+    ``"claude:2,agy:1"``), a list, or a weighted map."""
+    if isinstance(spec, dict):
+        items = [(str(k), int(v)) for k, v in spec.items()]
+    elif isinstance(spec, (list, tuple)):
+        items = [(str(w), 1) for w in spec]
+    else:
+        items = []
+        for tok in str(spec or "claude").split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            if ":" in tok:
+                name, _, weight = tok.partition(":")
+                items.append((name.strip(), int(weight.strip() or 1)))
+            else:
+                items.append((tok, 1))
+    return items or [("claude", 1)]
+
+
+def pool_names(spec) -> list:
+    """Ordered worker names from ``spec`` with **no PATH availability check** — for naming purposes
+    (Honcho peers, recall) where an unreachable harness must never break prompt rendering. Contrast
+    with ``parse_worker_pool``, which filters by availability because it is used right before
+    actually spawning a process."""
+    return [n for n, _ in _parse_pool_items(spec)]
+
+
+def parse_worker_pool(spec, warn=None) -> list:
+    """Normalize ``agent.worker`` into ``[(name, weight), ...]``. ``spec`` is a single worker name
+    (``"claude"``), a comma-separated string (``"claude,agy"`` or weighted ``"claude:2,agy:1"``), a
+    list (``["claude","agy"]``), or a weighted map (``{"claude": 2, "agy": 1}``). Harnesses not on
+    PATH are dropped with one warning via ``warn(msg)``; raises ``WorkerError`` if nothing is left."""
+    items = _parse_pool_items(spec)
+    for name, _ in items:
+        if name not in WORKERS:
+            raise WorkerError(f"unknown worker {name!r} (choose from {WORKERS})")
+    available = [(n, w) for n, w in items if worker_available(n)]
+    available_names = {n for n, _ in available}
+    dropped = [n for n, _ in items if n not in available_names]
+    if dropped and warn:
+        warn(f"memory/worker pool: not on PATH, dropped: {', '.join(dropped)}")
+    if not available:
+        raise WorkerError(f"no worker in pool {items!r} is available on PATH")
+    return available
+
+
+def expand_pool(pool: list) -> list:
+    """``[(name, weight), ...]`` -> a round-robin cycle list, e.g. ``[("claude",2),("agy",1)]`` ->
+    ``["claude","claude","agy"]``. ``pick_worker(expand_pool(pool), idx)`` assigns deterministically."""
+    out = []
+    for name, weight in pool:
+        out += [name] * max(1, int(weight))
+    return out or ["claude"]
+
+
+def pick_worker(expanded: list, index: int) -> str:
+    return expanded[index % len(expanded)] if expanded else "claude"
+
+
+def resolve_worker_spec(agent_cfg: dict, cli_worker: str | None = None, env: dict | None = None):
+    """``agent.worker`` resolution order: explicit CLI/API arg > ``DREAMRSI_DEFAULT_WORKER`` env (only
+    when the task's own ``worker`` is still the unmodified plugin default) > ``agent.default_worker``
+    (same guard) > ``agent.worker`` as configured > ``"claude"``."""
+    env = env if env is not None else os.environ
+    if cli_worker:
+        return cli_worker
+    configured = agent_cfg.get("worker")
+    unmodified = configured in (None, "claude")
+    if unmodified and env.get("DREAMRSI_DEFAULT_WORKER"):
+        return env["DREAMRSI_DEFAULT_WORKER"]
+    if unmodified and agent_cfg.get("default_worker"):
+        return agent_cfg["default_worker"]
+    return configured or "claude"
+
+
+def resolve_developer_worker(agent_cfg: dict) -> str:
+    """Single harness for the dreaming phase: ``agent.developer_worker`` override, else the first
+    entry of the configured worker pool in its original order. No PATH check (naming only) — the
+    actual spawn path (``engines.HeadlessEngine``) re-validates availability before running anything."""
+    return agent_cfg.get("developer_worker") or pool_names(agent_cfg.get("worker", "claude"))[0]
+
+
+def resolve_model(agent_cfg: dict, harness: str, role: str, override: str | None = None) -> str | None:
+    """Per-harness, per-role model lookup: ``override`` (explicit CLI arg) > ``agent.worker_models.
+    {harness}.{role}`` > the legacy single-worker fields (``model``/``developer_model`` for the
+    ``claude`` harness, ``worker_model``/``developer_worker_model`` for any other harness)."""
+    if override:
+        return override
+    per_harness = (agent_cfg.get("worker_models") or {}).get(harness) or {}
+    if role in per_harness:
+        return per_harness[role]
+    if harness == "claude":
+        return agent_cfg.get("developer_model" if role == "developer" else "model") or agent_cfg.get("model")
+    return agent_cfg.get("developer_worker_model") if role == "developer" else agent_cfg.get("worker_model")
+
+
 def run_worker(worker: str, prompt_file: str, *, project_dir: str, node_dir: str, model: str | None,
                max_turns: int, timeout: float, command_template: str | None = None,
                extra_args: list[str] | None = None, env: dict | None = None) -> dict:

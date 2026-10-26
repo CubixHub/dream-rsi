@@ -186,9 +186,9 @@ class MemoryConfig:
             record_enabled_pref=h.get("record_enabled", "auto"),
             base_url=(h.get("base_url") or os.environ.get("HONCHO_API_URL") or DEFAULT_HONCHO_URL).rstrip("/"),
             user_peer=h.get("user_peer", "user"),
-            discovery_peer=h.get("discovery_peer", "claude-dream-discovery"),
-            developer_peer=h.get("developer_peer", "claude-dream-developer"),
-            orchestrator_peer=h.get("orchestrator_peer", "claude-dream-orchestrator"),
+            discovery_peer=h.get("discovery_peer", "{harness}-dream-discovery"),
+            developer_peer=h.get("developer_peer", "{harness}-dream-developer"),
+            orchestrator_peer=h.get("orchestrator_peer", "dream-rsi-pool"),
             top_k=int(h.get("top_k", 5)), timeout_sec=float(h.get("timeout_sec", 5.0)),
             wiki_enabled_pref=w.get("enabled", "auto"),
             wiki_base_url=(w.get("base_url") or DEFAULT_WIKI_URL).rstrip("/"),
@@ -216,6 +216,17 @@ class MemoryConfig:
             st["session_id"] = sid
             atomic_write_json(p, st)
         return sid
+
+    def discovery_peer_for(self, harness: str | None) -> str:
+        """``{harness}-dream-discovery`` by default — one Honcho peer per harness (1.5.0), so
+        lessons stay attributable to whichever agent wrote them. A literal, non-templated override
+        in task.json (no ``{harness}`` placeholder) is honored verbatim for every harness."""
+        t = self.discovery_peer
+        return t.format(harness=harness or "claude") if "{harness}" in t else t
+
+    def developer_peer_for(self, harness: str | None) -> str:
+        t = self.developer_peer
+        return t.format(harness=harness or "claude") if "{harness}" in t else t
 
     def honcho_enabled(self, client: "HonchoMemory") -> bool:
         return _effective(self.recall_enabled_pref or self.honcho_enabled_pref, lambda: client.reachable())
@@ -392,14 +403,28 @@ def build_recall_query(task, extra: str = "") -> str:
     return " — ".join(p for p in parts if p)
 
 
-def render_recall_section(task, query: str, warn=None) -> str:
+def render_recall_section(task, query: str, warn=None, harness: str = "claude") -> str:
     """``## Prior learnings (memory)`` block for a rendered prompt. Bounded, fail-open, empty string
-    when memory is disabled/unreachable/empty — never raises, never blocks prompt rendering."""
+    when memory is disabled/unreachable/empty — never raises, never blocks prompt rendering.
+
+    ``harness`` (1.5.0, optional, default ``"claude"``): queries Honcho conclusions from both the
+    harness-specific discovery peer and the shared, harness-agnostic pool peer, so harnesses learn
+    from each other but attempt-level records stay attributable to whoever wrote them."""
     cfg = MemoryConfig.load(task)
     lines: list[str] = []
     hc = HonchoMemory(cfg)
     if cfg.honcho_enabled(hc):
-        concs = hc.query_conclusions(query, observer=cfg.orchestrator_peer, observed=cfg.user_peer, top_k=cfg.top_k)
+        observers = [cfg.orchestrator_peer, cfg.discovery_peer_for(harness)]
+        if observers[0] == observers[1]:
+            observers = observers[:1]
+        seen_content, concs = set(), []
+        for obs in observers:
+            for c in hc.query_conclusions(query, observer=obs, observed=cfg.user_peer, top_k=cfg.top_k):
+                content = c.get("content", "")
+                if content not in seen_content:
+                    seen_content.add(content)
+                    concs.append(c)
+        concs = concs[:cfg.top_k]
         if concs:
             lines.append("### From earlier Dream-RSI runs (Honcho)")
             for c in concs:

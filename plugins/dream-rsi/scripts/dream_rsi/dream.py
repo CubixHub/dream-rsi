@@ -235,8 +235,11 @@ def render_developer_prompt(task: Task, t: int, m_next: int, feedback_versions: 
     lessons_file = os.path.join(version_dir(task, t, m_next), "lessons.json") if len(outputs) == 1 else \
         " (one of) " + ", ".join(os.path.join(os.path.dirname(o), "lessons.json") for o in outputs)
     from . import memory as M
+    from . import workers as W
     from .state import log_event
+    dev_harness = W.resolve_developer_worker(task["agent"])
     recall = M.render_recall_section(task, M.build_recall_query(task, "exploration policy development"),
+                                     harness=dev_harness,
                                      warn=lambda msg: log_event(task.log_file(), "memory_warning", message=msg))
     return tmpl.safe_substitute(
         method_file=method_file, history_dir=task.dream_dir(t), trace_pool=task.runs_dir(),
@@ -339,7 +342,9 @@ def accept_revision(task: Task, t: int, m: int, bump=None, log=None) -> dict:
     if bump:
         bump("developer_calls", len(files))
     if log:
-        log("revision_accepted", iteration=t, version=f"v{m}", V=res["V"], disqualified=res["disqualified"])
+        from . import workers as W
+        log("revision_accepted", iteration=t, version=f"v{m}", V=res["V"], disqualified=res["disqualified"],
+            harness=W.resolve_developer_worker(task["agent"]))
     return res
 
 

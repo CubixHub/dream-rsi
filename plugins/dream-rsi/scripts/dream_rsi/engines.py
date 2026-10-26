@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 from .config import Task
+from . import workers as W
 from .workers import run_worker, worker_available, WorkerError
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -76,40 +77,56 @@ def _read_vec(path: str):
 
 
 class HeadlessEngine:
-    """Runs each attempt as one non-interactive CLI process of the chosen worker harness."""
+    """Runs each attempt as one non-interactive CLI process of the chosen worker harness.
+
+    Mixed worker pool (1.5.0): ``agent.worker`` may name a single harness, a comma-separated list, a
+    list, or a weighted map. Discovery cells are assigned a harness by ``rollout.materialize_batch``
+    (stamped on each cell as ``harness``/``harness_model``, the single source of truth also used for
+    recall and the recorded ``tree.json`` provenance) — this engine *uses* that assignment rather than
+    recomputing its own, so what gets spawned always matches what gets recorded. The single developer
+    harness is ``agent.developer_worker`` or the pool's first entry.
+    """
 
     def __init__(self, task: Task, model: str | None = None, worker: str | None = None):
         self.task = task
         a = task["agent"]
-        self.worker = worker or a.get("worker") or "claude"
-        if self.worker not in ("claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"):
-            raise WorkerError(f"unknown worker {self.worker!r}")
-        if not worker_available(self.worker):
-            raise WorkerError(f"worker {self.worker!r} is not on PATH")
-        wm = a.get("worker_model")
-        self.model = model or (a["model"] if self.worker == "claude" else wm)
-        self.dev_model = model or (a.get("developer_model", a["model"]) if self.worker == "claude"
-                                   else (a.get("developer_worker_model") or wm))
+        spec = worker or a.get("worker") or "claude"
+        self.pool = W.parse_worker_pool(spec)   # availability-checked; raises if nothing usable
+        self.model_override = model
+        self.dev_harness = W.resolve_developer_worker(a)
+        if not worker_available(self.dev_harness):
+            # fall back to the pool's first *available* entry rather than failing the whole run
+            self.dev_harness = self.pool[0][0]
         self.max_turns = int(a.get("max_turns", 40))
         self.timeout = float(a.get("worker_timeout_sec", 3600))
         self.template = a.get("command")
         self.extra = list(a.get("worker_args") or [])
+        self.agent_cfg = a
 
-    def _run(self, prompt_file: str, node_dir: str, model: str | None) -> dict:
-        return run_worker(self.worker, prompt_file, project_dir=self.task.project_dir, node_dir=node_dir,
-                          model=model, max_turns=self.max_turns, timeout=self.timeout,
-                          command_template=self.template, extra_args=self.extra)
+    def _run(self, harness: str, prompt_file: str, node_dir: str, model: str | None) -> dict:
+        r = run_worker(harness, prompt_file, project_dir=self.task.project_dir, node_dir=node_dir,
+                       model=model, max_turns=self.max_turns, timeout=self.timeout,
+                       command_template=self.template, extra_args=self.extra)
+        r["model_requested"] = model
+        return r
 
     def discovery(self, action: dict) -> None:
-        def one(c):
-            r = self._run(c["prompt_file"], c["node_dir"], self.model)
+        expanded = W.expand_pool(self.pool)
+
+        def one(idx_c):
+            idx, c = idx_c
+            harness = c.get("harness") or W.pick_worker(expanded, idx)
+            model = self.model_override or c.get("harness_model") or W.resolve_model(self.agent_cfg, harness, "discovery")
+            r = self._run(harness, c["prompt_file"], c["node_dir"], model)
             with open(os.path.join(c["node_dir"], "agent_result.json"), "w") as f:
                 json.dump(r, f, indent=2, default=str)
             return c["cell"]
         with cf.ThreadPoolExecutor(max_workers=max(1, self.task.workers)) as ex:
-            list(ex.map(one, action["cells"]))
+            list(ex.map(one, enumerate(action["cells"])))
 
     def developer(self, action: dict) -> None:
+        model = self.model_override or W.resolve_model(self.agent_cfg, self.dev_harness, "developer")
+
         def one(out):
             vdir = os.path.dirname(out)
             pf = os.path.join(vdir, "PROMPT.for-" + os.path.basename(out) + ".md")
@@ -117,7 +134,7 @@ class HeadlessEngine:
                 prompt = f.read()
             with open(pf, "w", encoding="utf-8") as f:
                 f.write(prompt + f"\n\nWrite the module to exactly this path: {out}\n")
-            r = self._run(pf, vdir, self.dev_model)
+            r = self._run(self.dev_harness, pf, vdir, model)
             with open(out + ".agent_result.json", "w") as f:
                 json.dump(r, f, indent=2, default=str)
         with cf.ThreadPoolExecutor(max_workers=len(action["output_files"])) as ex:
