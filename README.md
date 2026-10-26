@@ -133,7 +133,7 @@ dreamrsi init [--from-example toy-task] [--workers W] [--rounds K1] [--revisions
 dreamrsi step [--dry] [--force] [--format json|prompt]   # advance; print the next LLM action
 dreamrsi run --engine headless|mock --worker <harness> --iterations N
 dreamrsi status [--brief] | report | cancel | loop start|stop|status | replay --policy F --world iter_0001
-dreamrsi memory check | recall "<query>"
+dreamrsi memory check | recall "<query>" | ingest [--dry-run]
 dreamrsi selftest | mcp
 ```
 
@@ -166,17 +166,21 @@ Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The syste
 twelve implemented (1.2.1 and 1.3.0), and the loop's own dream replaced its policy twice —
 [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
 
-## Memory: Honcho + LLM Wiki
+## Memory: Honcho + LLM Wiki + Cognee
 
 Every Dream-RSI run is a continual learner across runs and projects, wired into the user's local
-memory stack (`scripts/dream_rsi/memory.py` + `memory_record.py`; stdlib only, no LLM calls, fail-open
-on every network/parse error — a backend being down never changes the loop's behaviour):
+memory stack (`scripts/dream_rsi/memory.py` + `memory_record.py` + `memory_cognee.py`/
+`cognee_runner.py`; stdlib only, no LLM calls on the dream-rsi side, fail-open on every network/
+subprocess/parse error — a backend being down never changes the loop's behaviour):
 
 - **Recall.** Discovery-agent and policy-developer prompts get a bounded `## Prior learnings (memory)`
-  section: top-k conclusions from Honcho (`POST /conclusions/query`, local, workspace resolved from
-  `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE`, the project's `.mcp.json`, or `infra`; the retired `dev`
-  workspace is refused) plus top-k related pages from a detected LLM Wiki project (folder with
-  `schema.md` + `wiki/`), each labelled background, not instructions.
+  section with up to three sub-sections, each labelled background, not instructions:
+  - top-k conclusions from **Honcho** (`POST /conclusions/query`, local, workspace resolved from
+    `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE`, the project's `.mcp.json`, or `infra`; the retired `dev`
+    workspace is refused);
+  - top-k related pages from a detected **LLM Wiki** project (folder with `schema.md` + `wiki/`);
+  - top-k source passages from **Cognee** (`SearchType.CHUNKS`, vector-only, no LLM call) over the
+    configured dataset(s), run as a subprocess of the cognee-mcp venv's interpreter (no HTTP server).
 - **Lessons.** Discovery and policy-developer agents may write `lessons.json` next to their output
   (`{lesson, kind: procedural|factual|pitfall, applies_when, does_not_apply_when, evidence,
   confidence}`, 0-5 entries) — missing or malformed never fails the attempt/revision.
@@ -184,17 +188,24 @@ on every network/parse error — a backend being down never changes the loop's b
   session (`wf-<project>-<yyyymmdd>-dream-rsi-<task>`); each frozen iteration distills harvested
   lessons into Honcho conclusions (deduped against what's already known) and, if a wiki project is
   detected, writes/updates one page at `wiki/synthesis/dream-rsi-<task>.md` (never under `raw/`) and
-  calls `pages/embed`.
+  calls `pages/embed`. Durable artifacts (iteration summaries, winning proposals, lessons — never
+  whole node trees) are also ingested into a Cognee dataset via `add` + `cognify`, **detached** (own
+  log + lock file under `.dream-rsi/`), by default only at `end_of_run` — never `per_iteration`, since
+  Cognee's graph DB is **single-writer**: every search made while an ingest is running fails with a
+  lock error, which recall treats as a normal fail-open skip. A second ingest while one is running is
+  skipped with a warning, never queued or raced. `memory.cognee.write`: `end_of_run` (default) /
+  `per_iteration` / `off`; `dreamrsi memory ingest [--dry-run]` triggers it manually.
 - **Separate from this:** `memory.honcho.enabled` (legacy, off by default, unaffected by the above)
   still posts one milestone message (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`)
   per the original minimal Honcho logger.
 
-`dreamrsi memory check` reports reachability and the resolved workspace/session/wiki project (no
-secrets); `dreamrsi memory recall "<query>"` previews what would be injected into a prompt. Each
-backend has its own config switch under `memory.honcho` / `memory.llm_wiki` in `task.json`
-(`recall_enabled` / `record_enabled` / `enabled`, each `true`/`false`/`"auto"` — auto means on when
-reachable). `DREAMRSI_NO_MEMORY=1` hard-disables everything regardless of config (used by the test
-suites, which never talk to a real Honcho/LLM Wiki instance).
+`dreamrsi memory check` reports reachability and the resolved workspace/session/wiki project/Cognee
+dataset + lock state (no secrets); `dreamrsi memory recall "<query>"` previews what would be injected
+into a prompt. Each backend has its own config switch — `memory.honcho.{recall_enabled,record_enabled}`,
+`memory.llm_wiki.enabled`, `memory.cognee.enabled` — each `true`/`false`/`"auto"` (auto means on when
+reachable/available). `DREAMRSI_NO_MEMORY=1` hard-disables everything regardless of config (used by the
+test suites, which never talk to a real Honcho/LLM Wiki/Cognee instance — Cognee tests point
+`memory.cognee.venv_py`/`runner_script` at a local fake script instead of the real venv).
 
 ## Troubleshooting
 
@@ -223,19 +234,21 @@ plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   bin/                       dreamrsi · dreamrsi-mcp · dreamrsi-install-harness
   scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
                              rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho,
-                             memory (recall + Honcho/LLM Wiki clients), memory_record (lessons + record)
+                             memory (recall + Honcho/LLM Wiki clients), memory_record (lessons + record),
+                             memory_cognee + cognee_runner (Cognee: subprocess, detached ingest, lock)
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh,agy}/   other harnesses
-  templates/ examples/toy-task/ tests/ (223 tests)
+  templates/ examples/toy-task/ tests/ (250 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 223 unit/integration tests, ~25 s, no network (sets
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 250 unit/integration tests, ~35 s, no network (sets
                                                       # DREAMRSI_NO_MEMORY=1: memory tests use local stub
-                                                      # HTTP servers, never a real Honcho/LLM Wiki)
+                                                      # HTTP servers / a fake Cognee runner script, never
+                                                      # a real Honcho/LLM Wiki/Cognee instance)
 cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```

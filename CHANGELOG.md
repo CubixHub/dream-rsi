@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki)
+## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki + Cognee)
 - New `memory.py` (recall) and `memory_record.py` (record) — stdlib HTTP, no LLM calls, fail-open:
   discovery/policy-developer prompts get a bounded `## Prior learnings (memory)` section from Honcho
   conclusions + LLM Wiki page search; agents may write `lessons.json` (`{lesson, kind, applies_when,
@@ -28,6 +28,18 @@
   test runs. Fixed with a hard `DREAMRSI_NO_MEMORY=1` kill-switch (set by both `run_tests.sh` scripts)
   plus hermetic defaults in the test helpers and `dreamrsi selftest`; 27 new tests against local stub
   HTTP servers (223 main tests total).
+- Added **Cognee** as a third memory backend (`memory_cognee.py` + standalone `cognee_runner.py`, no
+  HTTP server — driven as a subprocess of the cognee-mcp venv's interpreter): recall adds a
+  `### Source passages (Cognee)` sub-section (`SearchType.CHUNKS`, vector-only, no LLM call, hard
+  ≤20s timeout) to the same `## Prior learnings` block; writes ingest durable artifacts (iteration
+  summaries, winning proposals, lessons — never whole node trees) into a Cognee dataset via `add` +
+  `cognify`, **detached**, guarded by `.dream-rsi/cognee_ingest.lock`. Cognee's graph DB is
+  single-writer: a concurrent search fails with a lock error, treated as a normal fail-open recall
+  skip; writes therefore default to `memory.cognee.write=end_of_run` only (never `per_iteration`,
+  which would lock the graph during the next iteration's recall). Dataset defaults to the project
+  directory name, lowercased/slugged; `dev` and any `restricted*` dataset are refused for writes.
+  New `dreamrsi memory ingest [--dry-run]`; `memory check`/`recall` report the Cognee block too.
+  27 more tests against a local fake runner script (never the real venv/data) — 250 main tests total.
 
 ## 1.4.0 — 2026-09-21 (Antigravity CLI; Jev variant 0.3.1)
 - **Antigravity CLI (`agy`)** support: `dreamrsi-install-harness agy` builds the plugin directory

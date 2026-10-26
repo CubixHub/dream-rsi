@@ -26,17 +26,22 @@
 │ ast_gate.py: static allowlist for model-written policy code                            │
 │ engines/: mock.py, headless.py (claude -p) — for `dreamrsi run` outside a session      │
 │ report.py, log.py                                                                     │
-│ memory.py: recall (Honcho conclusions + LLM Wiki search) rendered into PROMPT.md       │
+│ memory.py: recall (Honcho conclusions + LLM Wiki search + Cognee chunks) in PROMPT.md   │
 │ memory_record.py: lessons.json harvest -> Honcho messages/conclusions + wiki page sync │
+│ memory_cognee.py + cognee_runner.py: Cognee via a detached venv subprocess (no server)  │
 └────────────────────────────────────────────────────────────────────────────────────────┘
-           ▲ files only ▼                        │ HTTP, fail-open ▼
-.dream-rsi/{task.json, policies/, runs/iter_N/{tree.json, attempts/…}, dreams/iter_N/…, state.json}
-                                      Honcho (local, workspace/session resolved) · LLM Wiki (local app)
+           ▲ files only ▼                   │ HTTP / subprocess, fail-open ▼
+.dream-rsi/{task.json, policies/, runs/iter_N/{tree.json, attempts/…}, dreams/iter_N/…, state.json,
+            cognee_ingest.lock, cognee_ingest/<ts>/materials/…}
+          Honcho (local, workspace/session resolved) · LLM Wiki (local app) · Cognee (cognee-mcp venv)
 ```
 
 ## Memory layer (continual learning across runs/projects)
 
-`memory.py` (recall) and `memory_record.py` (record) are stdlib HTTP clients, wired in two places:
+`memory.py` (recall) and `memory_record.py` (record) talk HTTP to Honcho and LLM Wiki;
+`memory_cognee.py` talks to Cognee as a **subprocess** of the cognee-mcp venv's interpreter running
+the standalone `cognee_runner.py` (no HTTP server, never imported into dream-rsi). All three are
+wired in the same two places:
 
 1. **Recall, at prompt render.** `rollout.render_exploration_prompt` and `dream.render_developer_prompt`
    call `memory.render_recall_section` and substitute it into the `$memory_recall` placeholder in
@@ -48,9 +53,14 @@
    (`lessons.json`, `proposal.md`) from the already-written run directory. Neither `rollout.py` nor
    `dream.py` imports the memory layer directly.
 
-Both halves are fail-open: any network/auth/parse error is caught, one `memory_warning` line is
-appended to `log.jsonl`, and the loop continues exactly as if memory were disabled. `dreamrsi memory
-check`/`recall` and `DREAMRSI_NO_MEMORY=1` are described in the README's "Memory" section.
+Both halves are fail-open: any network/subprocess/parse error is caught, one `memory_warning` line
+is appended to `log.jsonl`, and the loop continues exactly as if memory were disabled. Cognee's graph
+DB is **single-writer**: a search made while an add+cognify ingest is running fails with a lock error,
+which recall treats as a normal skip; writes therefore run detached and only at `end_of_run` by
+default (never `per_iteration`, which would lock the graph while the next iteration's discovery
+agents are trying to recall), guarded by `.dream-rsi/cognee_ingest.lock` so two ingests never overlap.
+`dreamrsi memory check`/`recall`/`ingest` and `DREAMRSI_NO_MEMORY=1` are described in the README's
+"Memory" section.
 
 ## Sequence: one outer iteration
 
