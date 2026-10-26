@@ -482,7 +482,8 @@ def check(task) -> dict:
                      "enabled": cfg.wiki_enabled(wc), "last_error": wc.last_error},
         "cognee": {"venv_present": os.path.isfile(ccfg.venv_py), "env_present": os.path.isfile(ccfg.env_file),
                    "venv_py": ccfg.venv_py, "enabled": ccfg.enabled(), "write_mode": ccfg.write_mode,
-                   "dataset": ccfg.dataset, "recall_datasets": ccfg.recall_datasets, "lock": lock},
+                   "dataset": ccfg.dataset, "recall_datasets": ccfg.recall_datasets,
+                   "chunk_size": ccfg.chunk_size, "lock": lock},
     }
 
 

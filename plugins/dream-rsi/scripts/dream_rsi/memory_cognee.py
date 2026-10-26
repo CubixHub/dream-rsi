@@ -29,6 +29,10 @@ DEFAULT_VENV_PY = os.path.join(HOME, "memory-stack/cognee/cognee-mcp/.venv/bin/p
 DEFAULT_ENV_FILE = os.path.join(HOME, ".config/memory-stack/cognee.env")
 DEFAULT_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cognee_runner.py")
 WRITE_MODES = ("end_of_run", "per_iteration", "off")
+DEFAULT_CHUNK_SIZE = 800     # tokens; must match cognee_runner.py's own default
+MAX_HIT_CHARS = 1500         # defense in depth: cognee_runner.py already caps hits this size, but a
+                             # legacy chunk ingested before chunk_size was passed explicitly (or a
+                             # future/older runner) could still return something oversized.
 
 
 def _refuse_dataset(dataset: str) -> str | None:
@@ -53,6 +57,7 @@ class CogneeConfig:
     enabled_pref: object = "auto"
     top_k: int = 5
     timeout_sec: float = 20.0
+    chunk_size: int = DEFAULT_CHUNK_SIZE
 
     @classmethod
     def load(cls, task) -> "CogneeConfig":
@@ -73,6 +78,7 @@ class CogneeConfig:
             dataset=dataset, recall_datasets=list(recall_datasets), write_mode=write_mode,
             enabled_pref=m.get("enabled", "auto"), top_k=int(m.get("top_k", 5)),
             timeout_sec=float(m.get("timeout_sec", 20.0)),
+            chunk_size=int(m.get("chunk_size", DEFAULT_CHUNK_SIZE)),
         )
 
     def available(self) -> bool:
@@ -112,7 +118,11 @@ def search_chunks(cfg: CogneeConfig, query: str, warn=None) -> list[dict]:
             else:
                 warn(f"memory: cognee search error: {data.get('error', 'unknown')}")
         return []
-    return data.get("results") or []
+    results = data.get("results") or []
+    for r in results:
+        if isinstance(r, dict) and isinstance(r.get("text"), str) and len(r["text"]) > MAX_HIT_CHARS:
+            r["text"] = r["text"][:MAX_HIT_CHARS]
+    return results
 
 
 def render_cognee_section(cfg: CogneeConfig, query: str, warn=None) -> str:
@@ -217,7 +227,7 @@ def start_detached_ingest(task, cfg: CogneeConfig, scope: str = "end_of_run", it
     log_path = os.path.join(ingest_dir, "ingest.log")
     logf = open(log_path, "a", encoding="utf-8")
     cmd = [cfg.venv_py, cfg.runner_script, "add-cognify", "--dataset", cfg.dataset,
-          "--lock-file", lock_path, "--env-file", cfg.env_file, *paths]
+          "--lock-file", lock_path, "--chunk-size", str(cfg.chunk_size), "--env-file", cfg.env_file, *paths]
     try:
         proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:

@@ -27,6 +27,11 @@ def cmd_search(args) -> int:
     if "ERROR_TEST" in q:
         print(json.dumps({"ok": False, "error": "boom"}))
         return 1
+    if "OVERSIZED_TEST" in q:
+        # simulate a legacy chunk ingested before chunk_size was passed explicitly (whole-document chunk)
+        huge = "x" * 5000
+        print(json.dumps({"ok": True, "results": [{"text": huge, "dataset": "tenstorrent"}]}))
+        return 0
     results = [{"text": f"fake chunk about: {q}", "dataset": d} for d in (args.datasets or "").split(",") if d]
     print(json.dumps({"ok": True, "results": results}))
     return 0
@@ -34,7 +39,8 @@ def cmd_search(args) -> int:
 
 def cmd_add_cognify(args) -> int:
     try:
-        receipt = {"dataset": args.dataset, "files": args.files, "lock_file": args.lock_file}
+        receipt = {"dataset": args.dataset, "files": args.files, "lock_file": args.lock_file,
+                   "chunk_size": args.chunk_size}
         receipt_path = os.environ.get("FAKE_COGNEE_RECEIPT")
         if receipt_path:
             with open(receipt_path, "w", encoding="utf-8") as f:
@@ -67,6 +73,7 @@ def main() -> int:
     a.add_argument("--dataset", required=True)
     a.add_argument("--lock-file", required=True)
     a.add_argument("--llm", default="auto")
+    a.add_argument("--chunk-size", type=int, default=800)
     a.add_argument("--env-file", default="")
     a.set_defaults(fn=cmd_add_cognify)
     args = ap.parse_args()

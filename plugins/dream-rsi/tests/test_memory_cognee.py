@@ -97,6 +97,12 @@ class TestCogneeConfigResolution(unittest.TestCase):
         task, cfg = _fake_cfg(self.tmp, write="bogus")
         self.assertEqual(cfg.write_mode, "end_of_run")
 
+    def test_chunk_size_defaults_to_800_and_is_configurable(self):
+        task, cfg = _fake_cfg(self.tmp)
+        self.assertEqual(cfg.chunk_size, 800)
+        task2, cfg2 = _fake_cfg(self.tmp, chunk_size=400)
+        self.assertEqual(cfg2.chunk_size, 400)
+
     def test_disable_env_forces_off(self):
         os.environ[M.DISABLE_ENV] = "1"
         try:
@@ -148,6 +154,21 @@ class TestSearchChunks(unittest.TestCase):
         out = MC.search_chunks(cfg, "LOCKED_TEST query", warn=warned.append)
         self.assertEqual(out, [])
         self.assertTrue(any("locked" in w for w in warned))
+
+    def test_oversized_legacy_chunk_capped_at_1500_chars(self):
+        # a chunk ingested before chunk_size was passed explicitly (e.g. a whole document, with a
+        # huge-context LLM provider) must never blow the prompt budget on the recall side either.
+        _, cfg = _fake_cfg(self.tmp)
+        out = MC.search_chunks(cfg, "OVERSIZED_TEST query")
+        self.assertEqual(len(out), 1)
+        self.assertLessEqual(len(out[0]["text"]), MC.MAX_HIT_CHARS)
+
+    def test_rendered_section_also_bounded_per_hit(self):
+        _, cfg = _fake_cfg(self.tmp, enabled=True)
+        out = MC.render_cognee_section(cfg, "OVERSIZED_TEST query")
+        self.assertIn("Source passages (Cognee)", out)
+        # one bullet line for the one (capped) hit, well under the raw 5000-char original
+        self.assertLess(len(out), 1000)
 
     def test_malformed_output_fails_open(self):
         _, cfg = _fake_cfg(self.tmp)
@@ -319,11 +340,32 @@ class TestStartDetachedIngest(unittest.TestCase):
             data = read_json(receipt)
             self.assertEqual(data["dataset"], "tenstorrent")
             self.assertEqual(len(data["files"]), 1)
+            self.assertEqual(data["chunk_size"], 800, "default chunk_size must be passed explicitly")
             for _ in range(50):
                 if not MC.lock_status(cfg.run_root)["locked"]:
                     break
                 time.sleep(0.1)
             self.assertFalse(MC.lock_status(cfg.run_root)["locked"], "fake runner must remove its own lock file")
+        finally:
+            if env_saved is None:
+                os.environ.pop("FAKE_COGNEE_RECEIPT", None)
+            else:
+                os.environ["FAKE_COGNEE_RECEIPT"] = env_saved
+
+    def test_custom_chunk_size_passed_through_to_subprocess(self):
+        task, cfg = _fake_cfg(self.tmp, write="end_of_run", dataset="tenstorrent", chunk_size=500)
+        self.assertEqual(cfg.chunk_size, 500)
+        receipt = os.path.join(self.tmp, "receipt2.json")
+        env_saved = os.environ.get("FAKE_COGNEE_RECEIPT")
+        os.environ["FAKE_COGNEE_RECEIPT"] = receipt
+        try:
+            MC.start_detached_ingest(task, cfg, scope="end_of_run")
+            for _ in range(50):
+                if os.path.exists(receipt):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(receipt))
+            self.assertEqual(read_json(receipt)["chunk_size"], 500)
         finally:
             if env_saved is None:
                 os.environ.pop("FAKE_COGNEE_RECEIPT", None)

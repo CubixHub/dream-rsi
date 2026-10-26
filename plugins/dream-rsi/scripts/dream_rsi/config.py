@@ -68,6 +68,10 @@ DEFAULTS = {
             "dataset": None, "recall_datasets": None,
             "write": "end_of_run",   # end_of_run (default) | per_iteration | off
             "top_k": 5, "timeout_sec": 20,
+            # tokens per chunk passed explicitly to cognee.cognify: left to cognee's own auto-sizing,
+            # a high-context LLM provider (e.g. MiniMax M3's 1M tokens) can turn a whole document
+            # into one chunk, so CHUNKS search returns one oversized hit instead of citable passages.
+            "chunk_size": 800,
         },
         "recall": {"max_chars": 3500},
     },

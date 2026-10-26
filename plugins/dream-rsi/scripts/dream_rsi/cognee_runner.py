@@ -10,12 +10,18 @@ failure; stderr carries human-readable progress for the detached log file):
 
   search      --query TEXT --datasets d1,d2 [--top-k N]
               -> {"ok": true, "results": [{"text": "...", "dataset": "..."}]}
-              Vector-only chunk search (``SearchType.CHUNKS``): no LLM call, fast.
+              Vector-only chunk search (``SearchType.CHUNKS``): no LLM call, fast. Each hit's text
+              is capped (``MAX_HIT_CHARS``) so one oversized legacy chunk can never blow the prompt
+              budget — see the chunk_size note below.
 
-  add-cognify --dataset DS --lock-file PATH [--llm auto|primary|local] FILE [FILE ...]
+  add-cognify --dataset DS --lock-file PATH [--llm auto|primary|local] [--chunk-size N] FILE [FILE ...]
               Adds the given files to dataset DS and builds the graph (``cognee.add`` +
               ``cognee.cognify``). Always removes ``--lock-file`` when done (success or failure) —
-              the caller writes it before spawning this process.
+              the caller writes it before spawning this process. ``--chunk-size`` (tokens, default
+              800) is passed through explicitly: left to cognee's own auto-sizing (min of the
+              embedding model's token limit and half the LLM's context), a provider with a huge
+              context (e.g. MiniMax M3's 1M tokens) can turn an entire document into ONE chunk, so a
+              CHUNKS search later returns one gigantic hit instead of citable passages.
               -> {"ok": true} or {"ok": false, "error": "..."}
 
 Both subcommands refuse the retired ``dev`` dataset and any dataset starting with ``restricted`` (another
@@ -35,6 +41,8 @@ from urllib.parse import urlparse
 HOME = Path.home()
 DEFAULT_ENV_FILE = HOME / ".config/memory-stack/cognee.env"
 LOCKED_MARKERS = ("Resource temporarily unavailable", "Could not set lock on file", "database is locked")
+DEFAULT_CHUNK_SIZE = 800     # tokens; fits nomic-embed-text, keeps passages citable
+MAX_HIT_CHARS = 1500         # per-hit cap so one oversized (legacy) chunk can't blow the prompt budget
 
 
 def _refuse(dataset: str) -> str | None:
@@ -105,21 +113,21 @@ async def _search(query: str, datasets: list[str], top_k: int) -> dict:
         items = sr if isinstance(sr, list) else [sr]
         for item in items:
             if isinstance(item, dict):
-                text = item.get("text") or json.dumps(item)[:2000]
+                text = item.get("text") or json.dumps(item)[:MAX_HIT_CHARS]
             else:
                 text = str(item)
-            out.append({"text": str(text)[:2000], "dataset": dataset_name})
+            out.append({"text": str(text)[:MAX_HIT_CHARS], "dataset": dataset_name})
     return {"ok": True, "results": out}
 
 
-async def _add_cognify(files: list[str], dataset: str, llm_choice: str, env: dict) -> dict:
+async def _add_cognify(files: list[str], dataset: str, llm_choice: str, env: dict, chunk_size: int) -> dict:
     import cognee
     print(f"add -> {dataset}: {len(files)} file(s)", file=sys.stderr, flush=True)
     await cognee.add(files, dataset_name=dataset)
     tier = _select_llm(env, llm_choice)
     host = urlparse(os.environ.get("LLM_ENDPOINT", "")).hostname or "localhost"
-    print(f"cognify {dataset}: llm={tier} @ {host}", file=sys.stderr, flush=True)
-    await cognee.cognify(datasets=[dataset])
+    print(f"cognify {dataset}: llm={tier} @ {host}, chunk_size={chunk_size} tokens", file=sys.stderr, flush=True)
+    await cognee.cognify(datasets=[dataset], chunk_size=chunk_size)
     print("done", file=sys.stderr, flush=True)
     return {"ok": True}
 
@@ -142,7 +150,7 @@ def cmd_add_cognify(args) -> int:
         return 2
     env = _load_generic_env(Path(args.env_file))
     try:
-        result = asyncio.run(_add_cognify(args.files, args.dataset, args.llm, env))
+        result = asyncio.run(_add_cognify(args.files, args.dataset, args.llm, env, args.chunk_size))
     except Exception as e:  # noqa: BLE001
         result = {"ok": False, "error": f"{type(e).__name__}: {e}", "locked": _is_locked_error(e)}
     finally:
@@ -170,6 +178,7 @@ def main() -> int:
     a.add_argument("--dataset", required=True)
     a.add_argument("--lock-file", required=True)
     a.add_argument("--llm", choices=["local", "auto", "primary"], default="auto")
+    a.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE)
     a.add_argument("--env-file", default=str(DEFAULT_ENV_FILE))
     a.set_defaults(fn=cmd_add_cognify)
 
