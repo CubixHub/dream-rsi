@@ -76,6 +76,11 @@
   directory name, lowercased/slugged; `dev` and any `restricted*` dataset are refused for writes.
   New `dreamrsi memory ingest [--dry-run]`; `memory check`/`recall` report the Cognee block too.
   27 more tests against a local fake runner script (never the real venv/data) — 250 main tests total.
+- Fix (verified live): `cognee.cognify()` with no `chunk_size` auto-sizes chunks as `min(embedding
+  limit, LLM context / 2)` — with MiniMax M3's 1M context a whole document became one chunk, so
+  CHUNKS search returned one 126K-char hit. `cognee_runner.py add-cognify` now passes `chunk_size`
+  explicitly (new `memory.cognee.chunk_size`, default 800 tokens); `search_chunks()` also caps any
+  oversized hit (1500 chars) as a second line of defense. 294 main tests total.
 
 ## 1.4.0 — 2026-09-21 (Antigravity CLI; Jev variant 0.3.1)
 - **Antigravity CLI (`agy`)** support: `dreamrsi-install-harness agy` builds the plugin directory
