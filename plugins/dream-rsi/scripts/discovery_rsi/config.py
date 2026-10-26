@@ -79,9 +79,12 @@ DEFAULTS = {
         "honcho": {
             "enabled": "auto", "base_url": None, "workspace": None,
             "user_peer": "user",
-            # Worker-templated, mirroring dream_rsi.memory's harness-templated peers (CLI-harness
-            # scoped, e.g. "agy-dream-discovery"): peers become "<worker>-discoveryrsi-<role>".
-            "peer_template": "{worker}-discoveryrsi-{role}",
+            # Harness-templated, mirroring dream_rsi.memory's "{harness}-dream-discovery" scheme
+            # exactly (harness = the CLI harness running the call, i.e. task.json's "worker"):
+            # peers become "<worker>-discovery-<role>", plus the shared "dream-rsi-pool" peer
+            # dream_rsi itself uses for cross-harness recall (memory.py queries both).
+            "peer_template": "{harness}-discovery-{role}",
+            "orchestrator_peer": "dream-rsi-pool",
             "top_k": 5, "timeout_sec": 5,
         },
         "llm_wiki": {
