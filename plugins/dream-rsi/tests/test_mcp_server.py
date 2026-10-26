@@ -50,15 +50,17 @@ class TestBasicProtocol(unittest.TestCase):
         [resp] = rpc([{"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}}])
         self.assertEqual(resp["result"], {})
 
-    def test_tools_list_contains_ten_tools(self):
+    def test_tools_list_contains_ten_dreamrsi_tools(self):
+        # The server also merges in discovery_rsi's own tools (docs/DISCOVERY-RSI.md) when that
+        # package is importable, so this only asserts dream-rsi's own ten are all present.
         [resp] = rpc([{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}])
         tools = resp["result"]["tools"]
         names = {t["name"] for t in tools}
         expected = {"dreamrsi_protocol", "dreamrsi_init", "dreamrsi_step", "dreamrsi_status",
                    "dreamrsi_report", "dreamrsi_replay", "dreamrsi_loop", "dreamrsi_run_start",
                    "dreamrsi_run_status", "dreamrsi_evaluate"}
-        self.assertEqual(names, expected)
-        self.assertEqual(len(tools), 10)
+        self.assertTrue(expected.issubset(names))
+        self.assertGreaterEqual(len(tools), 10)
 
     def test_unknown_method_returns_dash_32601(self):
         [resp] = rpc([{"jsonrpc": "2.0", "id": 4, "method": "bogus/method"}])
