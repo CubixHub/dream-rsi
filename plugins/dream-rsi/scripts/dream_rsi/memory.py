@@ -418,6 +418,10 @@ def render_recall_section(task, query: str, warn=None) -> str:
                     lines.append(f"- **{h.get('title', h.get('path', ''))}** (`{h.get('path', '')}`): {snippet}")
         if wc.last_error and warn:
             warn(f"memory: llm wiki recall failed: {wc.last_error}")
+    from . import memory_cognee as MC   # lazy: MC imports this module at its own top level
+    cg_section = MC.render_cognee_section(MC.CogneeConfig.load(task), query, warn=warn)
+    if cg_section:
+        lines.append(cg_section)
     if not lines:
         return ""
     body = "## Prior learnings (memory)\n\n" + (
@@ -440,6 +444,9 @@ def check(task) -> dict:
     wc = LLMWikiMemory(cfg)
     wiki_up = wc.reachable()
     proj = resolve_wiki_project(cfg.project_dir, cfg.wiki_project_cfg, wc)
+    from . import memory_cognee as MC
+    ccfg = MC.CogneeConfig.load(task)
+    lock = MC.lock_status(ccfg.run_root) if ccfg.run_root else {"locked": False}
     return {
         "honcho": {"reachable": honcho_up, "base_url": cfg.base_url, "workspace": cfg.workspace,
                    "dev_refused": cfg.dev_refused,
@@ -448,6 +455,9 @@ def check(task) -> dict:
         "llm_wiki": {"reachable": wiki_up, "base_url": cfg.wiki_base_url,
                      "project": proj, "write_pages": cfg.write_pages and bool(proj and proj.get("registered")),
                      "enabled": cfg.wiki_enabled(wc), "last_error": wc.last_error},
+        "cognee": {"venv_present": os.path.isfile(ccfg.venv_py), "env_present": os.path.isfile(ccfg.env_file),
+                   "venv_py": ccfg.venv_py, "enabled": ccfg.enabled(), "write_mode": ccfg.write_mode,
+                   "dataset": ccfg.dataset, "recall_datasets": ccfg.recall_datasets, "lock": lock},
     }
 
 

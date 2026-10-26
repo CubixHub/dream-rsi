@@ -54,6 +54,14 @@ DEFAULTS = {
             "pages_dir": "wiki/synthesis", "index_heading": None, "frontmatter_extra": {}, "top_k": 5,
             "timeout_sec": 5,
         },
+        "cognee": {
+            # no HTTP server: driven as a subprocess of the cognee-mcp venv's interpreter (fail-open,
+            # single-writer graph — see memory_cognee.py). "auto" = on when the venv is present.
+            "enabled": "auto", "venv_py": None, "env_file": None, "runner_script": None,
+            "dataset": None, "recall_datasets": None,
+            "write": "end_of_run",   # end_of_run (default) | per_iteration | off
+            "top_k": 5, "timeout_sec": 20,
+        },
         "recall": {"max_chars": 3500},
     },
     "extensions": {"paths": [], "screeners": [], "enrichers": [], "feedback": [], "candidate_screeners": [], "cell_order": None},

@@ -50,6 +50,8 @@ def init_toy_task(root: str, workers=2, rounds=2, replay_rounds=2, revisions=2, 
     task.data["memory"]["honcho"]["recall_enabled"] = False
     task.data["memory"]["honcho"]["record_enabled"] = False
     task.data["memory"]["llm_wiki"]["enabled"] = False
+    task.data["memory"]["cognee"]["enabled"] = False
+    task.data["memory"]["cognee"]["write"] = "off"
     task.save()
     return task
 

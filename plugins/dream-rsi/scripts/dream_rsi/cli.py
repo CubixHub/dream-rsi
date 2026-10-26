@@ -404,6 +404,13 @@ def cmd_memory(args):
         print(json.dumps(M.check(task), indent=2, default=str))
     elif args.memory_cmd == "recall":
         print(M.recall_preview(task, args.query))
+    elif args.memory_cmd == "ingest":
+        from . import memory_cognee as MC
+        ccfg = MC.CogneeConfig.load(task)
+        res = MC.start_detached_ingest(task, ccfg, scope="end_of_run",
+                                       warn=lambda m: log_event(task.log_file(), "memory_warning", message=m),
+                                       dry_run=bool(args.dry_run))
+        print(json.dumps(res, indent=2, default=str))
 
 
 def cmd_loop(args):
@@ -498,6 +505,8 @@ def cmd_selftest(args):
     selftest_task.data["memory"]["honcho"]["recall_enabled"] = False
     selftest_task.data["memory"]["honcho"]["record_enabled"] = False
     selftest_task.data["memory"]["llm_wiki"]["enabled"] = False
+    selftest_task.data["memory"]["cognee"]["enabled"] = False
+    selftest_task.data["memory"]["cognee"]["write"] = "off"
     selftest_task.save()
     ns2 = argparse.Namespace(root=root, engine="mock", model=None, worker=None, iterations=2, max_steps=200, quiet=not args.verbose)
     cmd_run(ns2)
@@ -554,6 +563,8 @@ def build_parser():
     msp.add_parser("check", help="reachability + resolved workspace/session/wiki project (no secrets)")
     mr = msp.add_parser("recall", help="print what the recall section would inject into a prompt")
     mr.add_argument("query")
+    mi = msp.add_parser("ingest", help="manually trigger the end-of-run Cognee ingest (detached)")
+    mi.add_argument("--dry-run", action="store_true", help="list materials that would be ingested; no subprocess")
     mem.set_defaults(fn=cmd_memory)
 
     lp = sp.add_parser("loop"); lsp = lp.add_subparsers(dest="loop_cmd", required=True)

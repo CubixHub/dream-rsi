@@ -16,6 +16,7 @@ import os
 import re
 
 from .memory import HonchoMemory, LLMWikiMemory, MemoryConfig, resolve_wiki_project
+from . import memory_cognee as MC
 from .tree import read_json
 
 LESSON_KINDS = ("procedural", "factual", "pitfall")
@@ -105,6 +106,7 @@ class MemoryContext:
         self.cfg = MemoryConfig.load(task)
         self.hc = HonchoMemory(self.cfg)
         self.wc = LLMWikiMemory(self.cfg)
+        self.ccfg = MC.CogneeConfig.load(task)
 
     def warn(self, msg: str) -> None:
         from .state import log_event
@@ -200,12 +202,16 @@ class MemoryContext:
                                 {"event": "iteration_summary", "iteration": t})
             self._distill_conclusions(lessons)
         self._sync_wiki_page()
+        if self.ccfg.write_mode == "per_iteration":
+            MC.start_detached_ingest(self.task, self.ccfg, scope="per_iteration", iteration=t, warn=self.warn)
 
     def _on_run_done(self, f: dict) -> None:
         if self.cfg.honcho_recording_enabled(self.hc):
             self.hc.add_message(self.cfg.session_id(), self.cfg.orchestrator_peer,
                                 f"[run done] completed_iterations={f.get('completed_iterations')} cost={f.get('cost')}",
                                 {"event": "run_done"})
+        if self.ccfg.write_mode == "end_of_run":
+            MC.start_detached_ingest(self.task, self.ccfg, scope="end_of_run", warn=self.warn)
         self._sync_wiki_page()
 
     def _distill_conclusions(self, lessons: list[dict]) -> int:
