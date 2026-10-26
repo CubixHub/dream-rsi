@@ -17,7 +17,7 @@ def _make_task():
     with open(os.path.join(run_dir, "question.md"), "w") as f:
         f.write("q\n")
     with open(os.path.join(run_dir, "task.json"), "w") as f:
-        json.dump({"name": "t", "worker": "mock"}, f)
+        json.dump({"name": "t", "agent": {"worker": "mock"}}, f)
     return Task.load(run_dir), root
 
 

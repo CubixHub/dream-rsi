@@ -146,16 +146,56 @@ discoveryrsi export-wiki --wiki /path/to/wiki/project --top-n 10
 
 Default worker/model: Antigravity CLI `agy` for every role (`DREAMRSI_DEFAULT_WORKER` env
 overrides), lead/critique/progress/compiler/harness_editor on `gemini-4-argon-high`,
-generation/evolution on `gemini-3.8-flash-high` (`task.json: roles.<role>.model` overrides per
-role). `DREAMRSI_NO_MEMORY=1` hard-disables the memory layer, same as `dreamrsi`.
+generation/evolution on `gemini-3.8-flash-high` (`task.json: agent.worker_models.agy.<role>`
+overrides per role, `roles.<role>.model` is the harness-agnostic fallback). `DREAMRSI_NO_MEMORY=1`
+hard-disables the memory layer, same as `dreamrsi`.
 
-## 8. Memory, Claude Code surface, and testing
+## 8. Mixed worker pool
 
-Memory recall at prompt render time reuses `dream_rsi.memory`'s HTTP clients and workspace
-resolution verbatim (`memory.py` only adapts query construction to this package's `Task` shape);
-recording (end-of-run Honcho conclusions, LLM Wiki pages) is the orchestrating session's job, via
-`export-wiki` and ad hoc Honcho conclusions — there is no automatic mid-run write to real memory
-in this package (dev-eval sub-runs force memory off entirely).
+`agent.worker` accepts everything `dream_rsi.workers.parse_worker_pool` does: a single harness
+name, a comma-separated (optionally weighted `"agy:2,codex:1"`) string, a list, or a weighted
+map. Pool parsing/expansion/round-robin picking (`parse_worker_pool`, `expand_pool`, `pick_worker`)
+and per-harness/per-role model resolution (`resolve_model`, `agent.worker_models.<harness>.
+<role>`) are `dream_rsi.workers` calls, not reimplemented. `agent.engine` gates *expansion*:
+pool spreading only ever happens when `agent.engine == "headless"` (set in memory, never
+persisted, by `engines.run_headless` for the duration of a headless run) — an interactive
+`/dream-rsi:discover-run` session can only ever be driven by the Claude Code session itself, so
+every cell is `"claude"` there, exactly like `dream_rsi.rollout.materialize_batch`'s own guard.
+
+`state.py` assigns one harness per cell, deterministically by position within its batch (`_pick`,
+mirroring `materialize_batch`'s stamping) — recomputed, never persisted, since `(pool, index)`
+alone determines it. That one value is then the single source of truth for the model lookup, the
+Honcho peer (`memory.py`'s `harness=` kwarg), the recorded `HypothesisNode.cli_harness` /
+`Contribution.cli_harness` (distinct from the paper's own "harness" = role-prompt-set version,
+`harness.py` — the two concepts share an English word and nothing else, documented wherever both
+could be confused), and which CLI process actually runs (`engines.py`'s `_run_cells` just reads
+`cell["harness"]`, it never re-decides). Critique additionally gets a best-effort nudge away from
+either hypothesis's authoring harness (`_pick(..., avoid=(author_a, author_b))`): if the pool has
+another member that avoids both, it's used; if avoidance is impossible (e.g. a 2-harness pool
+where the two authors used both members between them), the plain round-robin pick is kept rather
+than failing — documented, not silently approximated. `discoveryrsi report`/`status` gained a
+per-harness table (contributions, accepted hypotheses, credit share) built from those two
+`cli_harness` fields plus the credit ledger's `balanced` weights.
+
+## 9. Memory: Honcho + LLM Wiki + Cognee, Claude Code surface, and testing
+
+Honcho/LLM Wiki recall at prompt render time reuses `dream_rsi.memory`'s HTTP clients and
+workspace resolution verbatim (`memory.py` only adapts query construction and peer naming to this
+package's per-role shape: `{harness}-discovery-<role>` peers, mirroring `dream_rsi.memory`'s
+1.5.0+ `{harness}-dream-*` scheme exactly, plus the same shared `dream-rsi-pool` peer dream_rsi
+itself queries for cross-harness recall). Cognee (third backend) is reused even more directly:
+`memory.render_recall_section` calls `dream_rsi.memory_cognee.render_cognee_section`/
+`CogneeConfig` unmodified for recall (same subprocess protocol, same single-writer lock handling,
+same `MAX_HIT_CHARS` cap, same fail-open semantics); only the *write* side differs, since
+`dream_rsi.memory_cognee.start_detached_ingest` hardcodes dream-rsi's own run-shape materials —
+`memory_cognee.py` reuses its lower-level pieces (`CogneeConfig`, `lock_status`,
+`ingest_lock_path`, the dataset-refusal check, the exact `cognee_runner.py add-cognify` subprocess
+contract) and supplies DiscoveryRSI's own materials instead: accepted hypotheses (`status in
+{compiled, selected}` with positive credit weight), the credit ledger summary, and harness-replay
+acceptance decisions — durable, already-synthesized text, never raw role prompts/outputs or
+per-cell transcripts. Ingest triggers once, automatically, the first time a run reaches `done`
+(`state.py`, guarded by `state.json`'s `cognee_ingested` flag so a later dry `step` never
+re-triggers it); `write_mode` (default `end_of_run`, same as dream_rsi) gates it further.
 
 Claude Code surface: commands `/dream-rsi:discover-{init,run,step,status,report,credit,replay,
 cancel}`, agents `agents/discoveryrsi-{lead,generation,evolution,critique,progress,compiler,
@@ -164,9 +204,15 @@ PreCompact hook recognition of an armed `.discovery-rsi/` run alongside `.dream-
 files, additive). `bin/discoveryrsi-install-harness` is not separate; `agy`'s installer
 (`install_harness.py`) derives the same role agents it already derives for Dream-RSI.
 
-Tests: `tests/test_discoveryrsi_{records,roles,credit,harness,export,cli_flow}.py`, discovered by
-the same `bash tests/run_tests.sh` (same `PYTHONPATH=scripts`, same `DREAMRSI_NO_MEMORY=1`). Cover
-DAG/record integrity, Critique blinding (asserts marker strings never appear in rendered prompts),
-credit math (hand-computed small cases, the `w_max` cap, duplicate suppression, "no credit for
-ancestry alone"), harness-replay acceptance (incumbent kept on a tie or a losing candidate),
-export-sft, export-wiki (temp dir only), and an end-to-end mock-worker CLI flow.
+Tests: `tests/test_discoveryrsi_{records,roles,credit,harness,export,cli_flow,pool,cognee}.py`,
+discovered by the same `bash tests/run_tests.sh` (same `PYTHONPATH=scripts`). Cover DAG/record
+integrity, Critique blinding (asserts marker strings never appear in rendered prompts), credit
+math (hand-computed small cases, the `w_max` cap, duplicate suppression, "no credit for ancestry
+alone"), harness-replay acceptance (incumbent kept on a tie or a losing candidate), export-sft,
+export-wiki (temp dir only), an end-to-end mock-worker CLI flow, mixed-pool assignment/avoidance
+(`test_discoveryrsi_pool.py`, including a real-subprocess end-to-end run with fake `agy`/`codex`
+binaries on `PATH`), and Cognee recall/ingest against `tests/fixtures/fake_cognee_runner.py`
+(`test_discoveryrsi_cognee.py`, both hermetic under `DREAMRSI_NO_MEMORY=1` and, separately, with
+memory explicitly enabled against the stub — the latter also patches `urllib.request.urlopen` to
+raise on any real HTTP attempt, on top of Honcho/LLM Wiki being explicitly disabled in every
+fixture, so no test here can reach a real Honcho, Cognee, or wiki endpoint).

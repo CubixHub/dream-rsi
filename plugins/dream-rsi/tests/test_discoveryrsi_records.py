@@ -16,7 +16,7 @@ def _make_task(rounds=1, fanout=1):
         f.write("a test question\n")
     import json
     with open(os.path.join(run_dir, "task.json"), "w") as f:
-        json.dump({"name": "t", "worker": "mock", "rounds": rounds, "fanout": fanout}, f)
+        json.dump({"name": "t", "agent": {"worker": "mock"}, "rounds": rounds, "fanout": fanout}, f)
     return Task.load(run_dir), root
 
 
