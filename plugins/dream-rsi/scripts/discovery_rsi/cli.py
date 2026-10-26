@@ -71,7 +71,8 @@ def cmd_init(args):
         for name in os.listdir(ex):
             s, d = os.path.join(ex, name), os.path.join(root, name)
             if name == "task.json":
-                data.update(read_json(s))
+                from .config import _merge
+                data = _merge(data, read_json(s))
                 continue
             if os.path.isdir(s):
                 shutil.copytree(s, d, dirs_exist_ok=True)
@@ -79,10 +80,14 @@ def cmd_init(args):
                 shutil.copy2(s, d)
     elif not os.path.isfile(os.path.join(root, "question.md")):
         shutil.copy2(os.path.join(TEMPLATES, "question_template.md"), os.path.join(root, "question.md"))
-    for k, flag in (("name", None), ("worker", None), ("rounds", None), ("fanout", None), ("max_cycles", None)):
+    for k in ("rounds", "fanout", "max_cycles"):
         v = getattr(args, k, None)
         if v is not None:
             data[k] = v
+    if getattr(args, "name", None) is not None:
+        data["name"] = args.name
+    if getattr(args, "worker", None) is not None:
+        data.setdefault("agent", {})["worker"] = args.worker
     atomic_write_json(os.path.join(root, "task.json"), data)
     gi = os.path.join(root, ".gitignore")
     if not os.path.isfile(gi):

@@ -60,7 +60,9 @@ class HypothesisNode:
     parents: list[str] = field(default_factory=list)
     operation: str = "generate"
     history_id: str = ""             # agent trajectory that produced this version
-    harness: str = "v000"            # role-prompt-set version in effect
+    harness: str = "v000"            # role-prompt-set version in effect (paper psi, harness.py)
+    cli_harness: str = ""            # the CLI harness that performed this call (agy/codex/claude/...);
+                                      # a different concept from "harness" above -- see memory.py's docstring
     model: str = ""
     round: int = 0
     cycle: int = 0
@@ -92,6 +94,7 @@ class Contribution:
     episode: str = ""
     prompt_file: str = ""            # artifact pointers for export_sft.py's "transcript" reference
     output_file: str = ""
+    cli_harness: str = ""            # the CLI harness that performed this call (agy/codex/claude/...)
     created_at: str = ""
     content_hash: str = ""
 

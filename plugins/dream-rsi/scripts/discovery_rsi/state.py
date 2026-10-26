@@ -45,7 +45,7 @@ class StateError(RuntimeError):
 def default_state() -> dict:
     return {"schema": 1, "cycle": 0, "round": 0, "phase": "research", "substep": "lead",
             "target_cycles": 1, "completed_cycles": 0, "started_at": now_iso(),
-            "updated_at": now_iso(), "last_error": None,
+            "updated_at": now_iso(), "last_error": None, "cognee_ingested": False,
             "cost": {"role_calls": 0, "replay_dev_eval_runs": 0}}
 
 
@@ -87,11 +87,37 @@ def _pending(cells: list[dict]) -> list[dict]:
     return [c for c in cells if not os.path.isfile(c["output_file"])]
 
 
+# ------------------------------------------------------------------ mixed worker pool (mirrors
+# dream_rsi.rollout.materialize_batch: one deterministic, position-based assignment per batch,
+# recomputed -- never persisted -- from (pool, index) so every later step() call agrees with the
+# first one without extra state).
+def _pool(task: Task, warn) -> list[str]:
+    return task.worker_pool_expanded(warn=warn)
+
+
+def _pick(pool: list[str], index: int, avoid: tuple[str, ...] | None = None) -> str:
+    """``pick_worker(pool, index)``, with a best-effort nudge away from ``avoid`` (Critique: a
+    reviewer should preferably not be the same harness that authored either hypothesis it judges,
+    when the pool allows it -- paper-adjacent independence, not a hard guarantee: if every pool
+    member collides with ``avoid`` the plain round-robin pick is kept, documented here rather than
+    silently failing)."""
+    h = W.pick_worker(pool, index)
+    if avoid:
+        avoid_set = {a for a in avoid if a}
+        if h in avoid_set and len(set(pool)) > 1:
+            for step in range(1, len(pool)):
+                cand = W.pick_worker(pool, index + step)
+                if cand not in avoid_set:
+                    return cand
+    return h
+
+
 def _spawn_action(task: Task, cycle: int, round_: int, substep: str, cells: list[dict]) -> dict:
     todo = _pending(cells)
     return {"action": "spawn_roles", "cycle": cycle, "round": round_, "substep": substep,
             "cells": [{"id": c["id"], "role": c["role"], "prompt_file": c["prompt_file"],
-                      "output_file": c["output_file"], "model": task.role_model(c["role"]),
+                      "output_file": c["output_file"], "harness": c.get("harness", "claude"),
+                      "model": task.role_model(c["role"], harness=c.get("harness")),
                       "max_turns": task.role_max_turns(c["role"]),
                       "agent_type": f"dream-rsi:discoveryrsi-{c['role'].replace('_', '-')}"} for c in todo],
             "all_cells": cells,
@@ -165,6 +191,15 @@ def _advance(task: Task, st: State, dry: bool, force: bool) -> dict:
             continue
 
         if phase == "done":
+            if not dry and not st.get("cognee_ingested"):
+                from . import memory_cognee as MCW
+                warn = _logger_wrap(log)
+                try:
+                    result = MCW.maybe_ingest_end_of_run(task, warn=warn)
+                except Exception as e:  # noqa: BLE001 -- memory must never block "done"
+                    result = {"skipped": True, "reason": f"{type(e).__name__}: {e}"}
+                log("cognee_ingest_end_of_run", **{k: v for k, v in result.items() if k != "materials"})
+                st.set(cognee_ingested=True)
             return {"action": "done", "message": "DiscoveryRSI run complete", "report": _brief(task, st, store)}
 
     raise StateError("step did not converge (internal)")
@@ -181,11 +216,16 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
     question = questions[cycle % len(questions)] if questions else ""
     warn = _logger_wrap(log)
 
+    pool = _pool(task, warn)
+
     if substep == "lead":
-        cell = {"id": f"c{cycle:03d}r{round_:03d}-lead", "role": "lead", **_cell(rdir, "lead")}
+        lead_harness = _pick(pool, 0)
+        cell = {"id": f"c{cycle:03d}r{round_:03d}-lead", "role": "lead", "harness": lead_harness,
+                **_cell(rdir, "lead")}
         if not os.path.isfile(cell["prompt_file"]):
             os.makedirs(rdir, exist_ok=True)
-            recall = M.render_recall_section(task, "lead", M.build_recall_query(task, question), warn)
+            recall = M.render_recall_section(task, "lead", M.build_recall_query(task, question), warn,
+                                             harness=lead_harness)
             text = R.render("lead", {"question": question, "dag_summary": R.dag_summary(store.nodes()),
                                       "memory_recall": recall, "fanout": task["fanout"],
                                       "output_file": cell["output_file"]}, prompts_dir=prompts_dir)
@@ -214,7 +254,7 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
         cells = []
         for i, d in enumerate(directions):
             role = d.get("assignment") if d.get("assignment") in ("generation", "evolution") else "generation"
-            cells.append({"id": f"c{cycle:03d}r{round_:03d}-dev{i:02d}", "role": role,
+            cells.append({"id": f"c{cycle:03d}r{round_:03d}-dev{i:02d}", "role": role, "harness": _pick(pool, i),
                           "direction_idx": i, **_cell(rdir, f"develop.{i:02d}")})
         if not cells:
             log("round_recorded", cycle=cycle, round=round_, hypotheses_produced=0, fanout=task["fanout"])
@@ -224,7 +264,8 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
             for i, (c, d) in enumerate(zip(cells, directions)):
                 if os.path.isfile(c["prompt_file"]):
                     continue
-                recall = M.render_recall_section(task, c["role"], M.build_recall_query(task, question), warn)
+                recall = M.render_recall_section(task, c["role"], M.build_recall_query(task, question), warn,
+                                                 harness=c["harness"])
                 if c["role"] == "evolution":
                     parents = d.get("parents", [])
                     pd = "\n\n".join(f"### {p}\n{_node_detail(store, p)}" for p in parents) or "(no parents recorded)"
@@ -265,11 +306,13 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
                 alternative_explanations=list(out.get("alternative_explanations") or []),
                 evidence=list(out.get("evidence") or []), parents=list(d.get("parents") or []),
                 operation=d.get("operation", "generate"), history_id=c["id"], harness=f"v{harness_v:03d}",
-                model=task.role_model(c["role"]), round=round_, cycle=cycle, status="proposed")
+                cli_harness=c["harness"], model=task.role_model(c["role"], harness=c["harness"]),
+                round=round_, cycle=cycle, status="proposed")
             store.add_node(node)
             store.add_contribution(Contribution(id=new_id("ct", len(store.contributions()) + 1), node_id=node.id,
                                                 history_id=c["id"], role=c["role"], contribution_type="proposal",
-                                                prompt_file=c["prompt_file"], output_file=c["output_file"]))
+                                                prompt_file=c["prompt_file"], output_file=c["output_file"],
+                                                cli_harness=c["harness"]))
             lead_cell_id = rs.get("lead_cell_id")
             if lead_cell_id:
                 lead_cell = {"prompt_file": os.path.join(rdir, "lead.prompt.md"),
@@ -277,7 +320,8 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
                 store.add_contribution(Contribution(id=new_id("ct", len(store.contributions()) + 1), node_id=node.id,
                                                     history_id=lead_cell_id, role="lead",
                                                     contribution_type="coordination_decision",
-                                                    prompt_file=lead_cell["prompt_file"], output_file=lead_cell["output_file"]))
+                                                    prompt_file=lead_cell["prompt_file"], output_file=lead_cell["output_file"],
+                                                    cli_harness=_pick(pool, 0)))
             node_ids_by_cell[c["id"]] = node.id
             produced += 1
         rs["node_ids_by_cell"] = node_ids_by_cell
@@ -296,8 +340,16 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
             pairs = _make_pairs(all_node_ids, int(task["critique_pairs"]), seed=f"{cycle}:{round_}")
             rs["critique_pairs"] = pairs
             atomic_write_json(_round_state_path(task, cycle, round_), rs)
-        cells = [{"id": f"c{cycle:03d}r{round_:03d}-crit{i:02d}", "role": "critique", "pair": p,
-                  **_cell(rdir, f"critique.{i:02d}")} for i, p in enumerate(pairs)]
+        def _author_harness(nid: str) -> str:
+            n = store.get_node(nid)
+            return n.cli_harness if n else ""
+
+        cells = []
+        for i, p in enumerate(pairs):
+            author_a, author_b = _author_harness(p["left"]), _author_harness(p["right"])
+            cells.append({"id": f"c{cycle:03d}r{round_:03d}-crit{i:02d}", "role": "critique", "pair": p,
+                          "harness": _pick(pool, i, avoid=(author_a, author_b)),
+                          **_cell(rdir, f"critique.{i:02d}")})
         if not cells:
             st.set(substep="progress")
             return None
@@ -308,7 +360,8 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
                 a_id, b_id, swap = c["pair"]["left"], c["pair"]["right"], c["pair"]["swapped"]
                 node_a = store.get_node(a_id if not swap else b_id)
                 node_b = store.get_node(b_id if not swap else a_id)
-                recall = M.render_recall_section(task, "critique", M.build_recall_query(task, question), warn)
+                recall = M.render_recall_section(task, "critique", M.build_recall_query(task, question), warn,
+                                                 harness=c["harness"])
                 text = R.render("critique", {"rubric": R.render_rubric(),
                                               "hypothesis_a": _fmt_blind(node_a), "hypothesis_b": _fmt_blind(node_b),
                                               "memory_recall": recall, "output_file": c["output_file"]},
@@ -349,7 +402,8 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
         node_ids_by_cell = rs.get("node_ids_by_cell", {})
         revisions = [(cid, nid) for cid, nid in node_ids_by_cell.items() if (store.get_node(nid) and store.get_node(nid).parents)]
         cells = [{"id": f"c{cycle:03d}r{round_:03d}-prog{i:02d}", "role": "progress", "node_id": nid,
-                  **_cell(rdir, f"progress.{i:02d}")} for i, (cid, nid) in enumerate(revisions)]
+                  "harness": _pick(pool, i), **_cell(rdir, f"progress.{i:02d}")}
+                 for i, (cid, nid) in enumerate(revisions)]
         if not cells:
             _advance_round(task, st, cycle, round_)
             return None
@@ -359,7 +413,8 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
                     continue
                 node = store.get_node(c["node_id"])
                 pd = "\n\n".join(f"### {p}\n{_node_detail(store, p)}" for p in node.parents)
-                recall = M.render_recall_section(task, "progress", M.build_recall_query(task, question), warn)
+                recall = M.render_recall_section(task, "progress", M.build_recall_query(task, question), warn,
+                                                 harness=c["harness"])
                 text = R.render("progress", {"parents_detail": pd, "revision_detail": _node_detail(store, node.id),
                                               "memory_recall": recall, "output_file": c["output_file"]},
                                  prompts_dir=prompts_dir)
@@ -475,17 +530,18 @@ def _step_compile(task: Task, st: State, store: RecordStore, log, dry: bool, for
         log("compile_skipped", cycle=cycle, reason="no hypotheses to select")
         st.set(phase="credit")
         return None
-    cells = [{"id": f"c{cycle:03d}-compile{i:02d}", "role": "compiler", "node_id": nid,
-              **_cell(cdir, f"compile.{i:02d}")} for i, nid in enumerate(selected)]
     prompts_dir = H.current_prompts_dir(task)
     warn = _logger_wrap(log)
+    pool = _pool(task, warn)
+    cells = [{"id": f"c{cycle:03d}-compile{i:02d}", "role": "compiler", "node_id": nid, "harness": _pick(pool, i),
+              **_cell(cdir, f"compile.{i:02d}")} for i, nid in enumerate(selected)]
     if not all(os.path.isfile(c["prompt_file"]) for c in cells):
         for c in cells:
             if os.path.isfile(c["prompt_file"]):
                 continue
             node = store.get_node(c["node_id"])
             skeleton = compile_investigation(node.to_dict(), task["compiler"])
-            recall = M.render_recall_section(task, "compiler", M.build_recall_query(task), warn)
+            recall = M.render_recall_section(task, "compiler", M.build_recall_query(task), warn, harness=c["harness"])
             text = R.render("compiler", {"hypothesis_detail": _node_detail(store, node.id),
                                           "task_spec_skeleton": __import__("json").dumps(skeleton, indent=2),
                                           "memory_recall": recall, "output_file": c["output_file"]},
@@ -547,10 +603,12 @@ def _step_replay(task: Task, st: State, store: RecordStore, log, dry: bool):
             return None
         from .harness import Diagnosis as _D
         d = _D(**{k: v for k, v in diagnosis.items() if k != "summary"}, summary=diagnosis.get("summary", ""))
-        cell = {"id": f"c{cycle:03d}-harness-editor", "role": "harness_editor",
+        warn = _logger_wrap(log)
+        editor_harness = _pick(_pool(task, warn), 0)
+        cell = {"id": f"c{cycle:03d}-harness-editor", "role": "harness_editor", "harness": editor_harness,
                 "prompt_file": os.path.join(hdir, "editor.prompt.md"), "output_file": os.path.join(hdir, "editor.output.json")}
         if not os.path.isfile(cell["prompt_file"]):
-            text = H.render_editor_prompt(task, d, cell["output_file"])
+            text = H.render_editor_prompt(task, d, cell["output_file"], warn=warn, harness=editor_harness)
             with open(cell["prompt_file"], "w", encoding="utf-8") as f:
                 f.write(text)
         if not os.path.isfile(cell["output_file"]):
@@ -589,13 +647,47 @@ def _step_replay(task: Task, st: State, store: RecordStore, log, dry: bool):
     raise StateError(f"unknown replay substep {substep!r}")
 
 
+def _harness_table(task: Task, store: RecordStore) -> str:
+    """Per-CLI-harness breakdown (contributions, accepted hypotheses, credit share) for the
+    mixed-worker-pool report -- grouped by ``Contribution.cli_harness``/``HypothesisNode.
+    cli_harness``, never by the paper's own ``harness`` (role-prompt-set version)."""
+    contributions = store.contributions()
+    nodes = store.nodes()
+    try:
+        ledger = C.compute_ledger(store, task["credit"])
+    except Exception:  # noqa: BLE001 -- a report must never fail to render
+        ledger = None
+
+    def bucket(stats: dict, h: str) -> dict:
+        return stats.setdefault(h or "unknown", {"contributions": 0, "accepted_hypotheses": 0, "credit_share": 0.0})
+
+    stats: dict = {}
+    for c in contributions:
+        bucket(stats, c.cli_harness)["contributions"] += 1
+    for n in nodes.values():
+        if n.status in ("compiled", "selected"):
+            bucket(stats, n.cli_harness)["accepted_hypotheses"] += 1
+    if ledger:
+        hist_harness = {c.history_id: (c.cli_harness or "unknown") for c in contributions}
+        for hist_id, w in ledger.balanced.items():
+            bucket(stats, hist_harness.get(hist_id, "unknown"))["credit_share"] += w
+    if not stats:
+        return ""
+    lines = ["", "| harness | contributions | accepted hypotheses | credit share |", "|---|---|---|---|"]
+    for h in sorted(stats):
+        s = stats[h]
+        lines.append(f"| {h} | {s['contributions']} | {s['accepted_hypotheses']} | {s['credit_share']:.3f} |")
+    return "\n".join(lines)
+
+
 def _brief(task: Task, st: State, store: RecordStore) -> str:
     n = store.nodes()
     lines = [f"# DiscoveryRSI report: {task['name']}", "",
               f"cycles completed: {st['completed_cycles']}/{st['target_cycles']}",
               f"hypotheses recorded: {len(n)}",
               f"compiled investigation packages: {len(store.compiled())}",
-              f"harness version in use: v{H.current_version(task):03d}"]
+              f"harness version in use: v{H.current_version(task):03d}",
+              _harness_table(task, store)]
     return "\n".join(lines)
 
 

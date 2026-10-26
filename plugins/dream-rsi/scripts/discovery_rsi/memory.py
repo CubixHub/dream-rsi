@@ -24,10 +24,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from dream_rsi import workers as _W
 from dream_rsi.memory import (
     DISABLE_ENV, HonchoMemory, LLMWikiMemory, resolve_honcho_workspace, resolve_wiki_project,
     MemoryConfig as _DreamMemoryConfig,
 )
+from dream_rsi.memory_cognee import CogneeConfig, render_cognee_section
 
 
 @dataclass
@@ -67,7 +69,7 @@ class DiscoveryMemoryConfig:
             honcho_enabled_pref=h.get("enabled", "auto"), recall_enabled_pref=h.get("enabled", "auto"),
             record_enabled_pref=h.get("enabled", "auto"),
             base_url=(h.get("base_url") or os.environ.get("HONCHO_API_URL") or "http://127.0.0.1:8000").rstrip("/"),
-            user_peer=h.get("user_peer", "user"), harness=task.get("worker", "agy"),
+            user_peer=h.get("user_peer", "user"), harness=_W.pool_names(task["agent"]["worker"])[0],
             peer_template=h.get("peer_template", "{harness}-discovery-{role}"),
             orchestrator_peer=h.get("orchestrator_peer", "dream-rsi-pool"),
             top_k=int(h.get("top_k", 5)), timeout_sec=float(h.get("timeout_sec", 5.0)),
@@ -77,8 +79,8 @@ class DiscoveryMemoryConfig:
             recall_max_chars=int(r.get("max_chars", 3500)),
         )
 
-    def role_peer(self, role: str) -> str:
-        return self.peer_template.format(harness=self.harness, role=role)
+    def role_peer(self, role: str, harness: str | None = None) -> str:
+        return self.peer_template.format(harness=harness or self.harness, role=role)
 
     def _as_dream_cfg(self) -> _DreamMemoryConfig:
         # HonchoMemory/LLMWikiMemory only read fields present on dream_rsi's MemoryConfig; build a
@@ -112,20 +114,24 @@ def build_recall_query(task, extra: str = "") -> str:
     return " — ".join(p for p in parts if p)
 
 
-def render_recall_section(task, role: str, query: str, warn=None) -> str:
+def render_recall_section(task, role: str, query: str, warn=None, harness: str | None = None) -> str:
     """``## Prior learnings (memory)`` block for a role prompt. Fail-open, bounded, empty when
     memory is disabled/unreachable/empty (see module docstring).
 
-    Queries both this role's own harness-scoped peer and the shared ``dream-rsi-pool`` peer
-    (deduped by content), exactly mirroring ``dream_rsi.memory.render_recall_section``'s
-    ``harness`` kwarg behaviour -- so DiscoveryRSI roles learn across harnesses too."""
+    ``harness``: the CLI harness actually assigned to this cell (``state.py``'s per-batch
+    round-robin assignment) -- passed through so the peer id, not just the model, follows the
+    real executor. Queries both this role's own harness-scoped peer and the shared
+    ``dream-rsi-pool`` peer (deduped by content), exactly mirroring
+    ``dream_rsi.memory.render_recall_section``'s ``harness`` kwarg behaviour -- so DiscoveryRSI
+    roles learn across harnesses too. Also folds in Cognee source passages (third backend,
+    ``memory_cognee.py``), same lock/fail-open/size-cap semantics as dream_rsi's own."""
     cfg = DiscoveryMemoryConfig.load(task)
     dcfg = cfg._as_dream_cfg()
     lines: list[str] = []
     try:
         hc = HonchoMemory(dcfg)
         if _effective(cfg.recall_enabled_pref, hc.reachable):
-            observers = [cfg.orchestrator_peer, cfg.role_peer(role)]
+            observers = [cfg.orchestrator_peer, cfg.role_peer(role, harness=harness)]
             if observers[0] == observers[1]:
                 observers = observers[:1]
             seen_content: set = set()
@@ -162,6 +168,13 @@ def render_recall_section(task, role: str, query: str, warn=None) -> str:
     except Exception as e:  # noqa: BLE001
         if warn:
             warn(f"memory: llm wiki recall error: {type(e).__name__}: {e}")
+    try:
+        cg_section = render_cognee_section(CogneeConfig.load(task), query, warn=warn)
+        if cg_section:
+            lines.append(cg_section)
+    except Exception as e:  # noqa: BLE001
+        if warn:
+            warn(f"memory: cognee recall error: {type(e).__name__}: {e}")
     if not lines:
         return ""
     body = "## Prior learnings (memory)\n\n" + (

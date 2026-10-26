@@ -41,6 +41,7 @@ from dream_rsi.tree import atomic_write_json, read_json
 from dream_rsi.state import now_iso
 
 from . import roles as R
+from . import memory as M
 from .records import RecordStore
 from . import credit as C
 
@@ -124,7 +125,7 @@ def diagnose(task, store: RecordStore, log_events: list[dict]) -> Diagnosis:
 
 
 # ------------------------------------------------------------------ propose (agent) + apply
-def render_editor_prompt(task, diagnosis: Diagnosis, output_file: str) -> str:
+def render_editor_prompt(task, diagnosis: Diagnosis, output_file: str, warn=None, harness: str | None = None) -> str:
     v = current_version(task)
     pdir = current_prompts_dir(task)
     excerpt_parts = []
@@ -133,9 +134,12 @@ def render_editor_prompt(task, diagnosis: Diagnosis, output_file: str) -> str:
         if os.path.isfile(p):
             with open(p, "r", encoding="utf-8") as f:
                 excerpt_parts.append(f"### role_{role}.md\n" + f.read()[:800])
+    recall = M.render_recall_section(task, "harness_editor", M.build_recall_query(task, diagnosis.summary),
+                                     warn, harness=harness)
     return R.render("harness_editor", {
         "diagnosis_summary": diagnosis.summary,
         "incumbent_version": f"v{v:03d}",
+        "memory_recall": recall,
         "current_prompts_excerpt": "\n\n".join(excerpt_parts)[:6000],
         "output_file": output_file,
     })

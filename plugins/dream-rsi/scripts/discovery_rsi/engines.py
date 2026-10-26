@@ -58,14 +58,18 @@ def _mock_output(role: str, cell_id: str) -> dict:
     raise ValueError(f"no mock output for role {role!r}")
 
 
-def _run_cells(task: Task, cells: list[dict], worker: str, model_override: str | None, timeout: float,
+def _run_cells(task: Task, cells: list[dict], model_override: str | None, timeout: float,
               command_template: str | None, extra_args: list[str] | None) -> None:
+    """Each cell already carries the harness ``state.py`` assigned it (round-robin within its
+    batch, mirroring ``dream_rsi.rollout.materialize_batch`` -- see state.py's ``_spawn_action``),
+    so this just executes that assignment; it never re-decides which harness runs which cell."""
     def one(c):
-        if worker == "mock":
+        harness = c.get("harness") or "claude"
+        if harness == "mock":
             atomic_write_json(c["output_file"], _mock_output(c["role"], c["id"]))
             return
         node_dir = os.path.dirname(c["output_file"])
-        r = run_worker(worker, c["prompt_file"], project_dir=task.project_dir, node_dir=node_dir,
+        r = run_worker(harness, c["prompt_file"], project_dir=task.project_dir, node_dir=node_dir,
                        model=model_override or c.get("model"), max_turns=c.get("max_turns", 20),
                        timeout=timeout, command_template=command_template, extra_args=extra_args)
         with open(c["output_file"] + ".agent_result.json", "w", encoding="utf-8") as f:
@@ -76,13 +80,25 @@ def _run_cells(task: Task, cells: list[dict], worker: str, model_override: str |
 
 def run_headless(task: Task, worker: str | None = None, model: str | None = None, max_steps: int = 2000,
                  quiet: bool = False) -> dict:
-    """Drive the full loop (all cycles) with headless worker processes. Returns the final report action."""
-    w = worker or task["worker"]
-    if w not in ("custom", "mock") and not worker_available(w):
-        raise WorkerError(f"worker {w!r} is not on PATH")
-    timeout = float(task["worker_timeout_sec"])
-    template = task.get("command")
-    extra = list(task.get("worker_args") or [])
+    """Drive the full loop (all cycles) with headless worker processes. Returns the final report action.
+
+    Forces ``agent.engine = "headless"`` in memory (never persisted) for the duration of this call
+    so ``state.py``'s per-cell harness assignment actually expands the configured pool instead of
+    forcing every cell to "claude" (the in-session default, see ``Task.worker_pool_expanded``). An
+    explicit ``worker`` argument (``discoveryrsi run --worker <spec>``) overrides ``agent.worker``
+    the same way, also in memory only.
+    """
+    def warn(msg):
+        from dream_rsi.state import log_event
+        log_event(task.log_file(), "memory_warning", message=msg)
+    task.data.setdefault("agent", {})
+    task.data["agent"]["engine"] = "headless"
+    if worker:
+        task.data["agent"]["worker"] = worker
+    task.worker_pool(warn=warn)   # validate availability up front (raises WorkerError early, not mid-batch)
+    timeout = float(task["agent"]["worker_timeout_sec"])
+    template = task["agent"].get("command")
+    extra = list(task["agent"].get("worker_args") or [])
     steps = 0
     while steps < max_steps:
         steps += 1
@@ -93,7 +109,7 @@ def run_headless(task: Task, worker: str | None = None, model: str | None = None
         if a == "done":
             return action
         if a == "spawn_roles":
-            _run_cells(task, action["cells"], w, model, timeout, template, extra)
+            _run_cells(task, action["cells"], model, timeout, template, extra)
         elif a == "busy":
             import time as _t
             _t.sleep(float(action.get("retry_after_sec", 5)))
@@ -126,5 +142,5 @@ def run_isolated_research(prompts_dir: str, sub_root: str, questions: list[str],
     shutil.rmtree(v0, ignore_errors=True)
     shutil.copytree(prompts_dir, v0)
     atomic_write_json(sub_task.path("harness", "current.json"), {"version": 0})
-    run_headless(sub_task, worker=sub_task["worker"], max_steps=500, quiet=True)
+    run_headless(sub_task, max_steps=500, quiet=True)   # inherits agent.worker from base_task
     return sub_task

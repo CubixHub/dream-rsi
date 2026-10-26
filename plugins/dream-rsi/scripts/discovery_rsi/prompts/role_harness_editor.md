@@ -20,6 +20,8 @@ $diagnosis_summary
 ## Current role prompts (the incumbent harness, version $incumbent_version)
 $current_prompts_excerpt
 
+$memory_recall
+
 ## Output
 Write **only** $output_file as one JSON object:
 ```json

@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass
 
 from dream_rsi.tree import read_json, atomic_write_json
+from dream_rsi import workers as _W
 
 RUN_DIRNAME = ".discovery-rsi"
 
@@ -27,11 +28,28 @@ DEFAULTS = {
     "name": "research",
     "question_file": "question.md",          # the research question(s); one per line, or a single question
     "dev_question_file": None,                # held-out development questions for harness-replay acceptance
-    "worker": DEFAULT_WORKER,
-    "worker_timeout_sec": 3600,
-    "worker_args": [],
-    "command": None,                          # agent.command template when worker == "custom"
-    "roles": {
+    # Mixed worker pool (mirrors dream_rsi.workers 1.5.0+ exactly): "worker" is a single harness name,
+    # a comma-separated (optionally weighted "name:weight") string, a list, or a weighted map; "engine"
+    # gates pool *expansion* -- only "headless" actually spreads cells across harnesses (in-session
+    # engines are always "claude", since the Agent tool can only spawn Claude subagents). engines.py's
+    # run_headless() sets this to "headless" in-memory for the duration of a headless run; interactive
+    # `discoveryrsi step` calls (driven from a Claude Code session) leave it at "subagents".
+    "agent": {
+        "engine": "subagents",
+        "worker": DEFAULT_WORKER,
+        "worker_timeout_sec": 3600,
+        "worker_args": [],
+        "command": None,                      # agent.command template when a pool member is "custom"
+        "worker_models": {                    # agent.worker_models.<harness>.<role>, dream_rsi.workers.resolve_model
+            "agy": {
+                "lead": _STRONG_MODEL, "critique": _STRONG_MODEL, "progress": _STRONG_MODEL,
+                "compiler": _STRONG_MODEL, "harness_editor": _STRONG_MODEL,
+                "generation": _FAST_MODEL, "evolution": _FAST_MODEL,
+            },
+        },
+    },
+    "roles": {   # per-role max_turns, and a harness-agnostic fallback "model" (used when the
+                 # assigned harness has no agent.worker_models entry for that role)
         "lead":       {"model": _STRONG_MODEL, "max_turns": 20},
         "generation": {"model": _FAST_MODEL,  "max_turns": 30},
         "evolution":  {"model": _FAST_MODEL,  "max_turns": 30},
@@ -91,7 +109,7 @@ DEFAULTS = {
             "enabled": "auto", "base_url": None, "project": None, "write_pages": True,
             "pages_dir": "wiki/discovery", "top_k": 5, "timeout_sec": 5,
         },
-        "cognee": {"enabled": False},   # end-of-run only; off by default, never wired mid-run
+        "cognee": {"enabled": "auto"},   # end-of-run only (write_mode default "end_of_run"), never mid-run
         "recall": {"max_chars": 3500},
     },
 }
@@ -155,8 +173,12 @@ class Task:
                 raise ConfigError(f"{k} must be >= 1")
         if not os.path.isfile(self.path(d["question_file"])):
             raise ConfigError(f"question_file missing: {self.path(d['question_file'])}")
-        if d["worker"] not in ("claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom", "mock"):
-            raise ConfigError("worker must be claude|codex|kimi|kimi-cli|dsh|agy|custom|mock")
+        allowed = set(_W.WORKERS) | {"mock"}
+        for name in _W.pool_names(d["agent"]["worker"]):
+            if name not in allowed:
+                raise ConfigError(f"worker {name!r} not in {sorted(allowed)}")
+        if d["agent"].get("engine") not in ("subagents", "headless"):
+            raise ConfigError("agent.engine must be subagents|headless")
         for role in ROLES:
             if role not in d["roles"]:
                 raise ConfigError(f"roles.{role} missing")
@@ -174,11 +196,34 @@ class Task:
     def project_dir(self) -> str:
         return os.path.dirname(self.root)
 
-    def role_model(self, role: str) -> str:
-        return self.data["roles"][role]["model"]
+    def role_model(self, role: str, harness: str | None = None) -> str | None:
+        """``agent.worker_models.{harness}.{role}`` (``dream_rsi.workers.resolve_model``) first;
+        falls back to ``roles.<role>.model`` (harness-agnostic default) when the assigned harness
+        has no entry for this role (e.g. a harness other than the default ``agy``)."""
+        h = harness or _W.pool_names(self.data["agent"]["worker"])[0]
+        m = _W.resolve_model(self.data["agent"], h, role)
+        return m or self.data["roles"][role].get("model")
 
     def role_max_turns(self, role: str) -> int:
         return int(self.data["roles"][role].get("max_turns", 20))
+
+    # ---- mixed worker pool (mirrors dream_rsi.rollout.materialize_batch's stamping) ------------
+    def worker_pool(self, spec=None, warn=None) -> list[tuple[str, int]]:
+        """``[(harness, weight), ...]``, availability-checked (except the test-only ``mock``
+        harness, which bypasses dream_rsi's PATH check entirely)."""
+        spec = spec if spec is not None else self.data["agent"]["worker"]
+        if _W.pool_names(spec) == ["mock"]:
+            return [("mock", 1)]
+        return _W.parse_worker_pool(spec, warn=warn)
+
+    def worker_pool_expanded(self, spec=None, warn=None) -> list[str]:
+        """Round-robin cycle list. Pool expansion only actually happens for the headless engine
+        (``agent.engine == "headless"``, set in-memory by ``engines.run_headless`` for the
+        duration of a headless run) -- an in-session (Claude Code) run can only ever be driven by
+        the Claude session itself, so every cell's harness is "claude" there, same as dream_rsi."""
+        if self.data["agent"].get("engine") != "headless":
+            return ["claude"]
+        return _W.expand_pool(self.worker_pool(spec=spec, warn=warn))
 
     def save(self) -> None:
         atomic_write_json(self.path("task.json"), self.data)

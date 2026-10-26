@@ -5,7 +5,7 @@
   "critique_pairs": 1,
   "max_cycles": 1,
   "select_top_n": 1,
-  "worker": "mock",
+  "agent": {"worker": "mock"},
   "harness_replay": {"enabled": false},
   "memory": {"honcho": {"enabled": false}, "llm_wiki": {"enabled": false}, "cognee": {"enabled": false}, "recall": {"max_chars": 0}}
 }
