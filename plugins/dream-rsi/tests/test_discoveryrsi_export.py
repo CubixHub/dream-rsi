@@ -276,5 +276,214 @@ class TestExportWikiSlugUniqueness(unittest.TestCase):
         self.assertEqual(n, 1)
 
 
+# ---------------------------------------------------------------------------------------------
+# A trimmed-but-structurally-real fixture of the target wiki's index.md/log.md/working-thesis.md
+# (2026-10-26 review: running the REAL wiki-lint on an exported page surfaced two integration
+# gaps -- a hardcoded broken [[discovery-rsi]] link, and exported pages never listed in
+# wiki/index.md). Headings/order below mirror schema.md's "Index Format" exactly.
+_INDEX_WITH_PLACEHOLDER_THESIS = """# Wiki Index
+
+Catalog of every page, grouped by type.
+
+## Overview
+
+- [[overview]] — what this wiki covers
+
+## Thesis
+
+_None yet._
+
+## Synthesis
+
+_None yet._
+
+## Queries
+
+- [[some-query]] — an existing query page
+"""
+
+_INDEX_WITHOUT_THESIS_HEADING = """# Wiki Index
+
+## Overview
+
+- [[overview]] — what this wiki covers
+
+## Queries
+
+- [[some-query]] — an existing query page
+"""
+
+_LOG_MD = """# Research Log
+
+Append-only, newest at the bottom.
+
+## [2026-10-25] scaffold | Wiki scaffolded
+
+- Initial setup. By claude.
+"""
+
+
+def _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITH_PLACEHOLDER_THESIS, with_log=True, with_working_thesis=True):
+    wiki_root = os.path.join(wiki_dir, "wiki")
+    os.makedirs(wiki_root, exist_ok=True)
+    with open(os.path.join(wiki_root, "index.md"), "w") as f:
+        f.write(index_text)
+    if with_log:
+        with open(os.path.join(wiki_root, "log.md"), "w") as f:
+            f.write(_LOG_MD)
+    if with_working_thesis:
+        thesis_dir = os.path.join(wiki_root, "thesis")
+        os.makedirs(thesis_dir, exist_ok=True)
+        with open(os.path.join(thesis_dir, "working-thesis.md"), "w") as f:
+            f.write('---\ntype: thesis\nhypothesis: "the evolving hypothesis"\n---\n\n# Working thesis\n')
+    queries_dir = os.path.join(wiki_root, "queries")
+    os.makedirs(queries_dir, exist_ok=True)
+    with open(os.path.join(queries_dir, "some-query.md"), "w") as f:
+        f.write('---\ntype: query\n---\n\n# Some query\n')
+
+
+class TestExportWikiIntegration(unittest.TestCase):
+    """2026-10-26 review: real wiki-lint integration gaps -- broken [[discovery-rsi]] link, pages
+    not listed in wiki/index.md. Fixed by filtering wikilinks to what actually exists, and by
+    idempotently adding exported pages to index.md's ## Thesis section + log.md."""
+
+    def _wiki_dir(self):
+        d = tempfile.mkdtemp(prefix="discoveryrsi-wiki-integ-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return d
+
+    def test_no_broken_discovery_rsi_link(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        for fn in os.listdir(thesis_dir):
+            text = open(os.path.join(thesis_dir, fn)).read()
+            self.assertNotIn("discovery-rsi", text)
+
+    def test_links_to_nonexistent_pages_are_dropped(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        store = RecordStore(task)
+        store.add_node(HypothesisNode(id="h1", claim="root claim", investigation_plan="p",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
+        store.add_node(HypothesisNode(id="h2", claim="revision of root claim", investigation_plan="p2",
+                                      parents=["h1"], operation="evolve",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False)
+        # export ONLY h2 (top-ranked by credit since it's the only one with any contribution/credit
+        # path here -- select_top_n=1 picks whichever ranks first, so just assert on whichever file
+        # got written instead of hardcoding which node).
+        WIKI.export(task, wiki_dir, select_top_n=1)
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        files = os.listdir(thesis_dir)
+        self.assertEqual(len(files), 1)
+        text = open(os.path.join(thesis_dir, files[0])).read()
+        meta, _ = parse_frontmatter(text)
+        # h1 was never created in this run and does not exist on disk -> its slug must not appear
+        # as a wikilink anywhere (parents: or related:), even if h2 (which has h1 as a parent) was
+        # the one exported alone.
+        import discovery_rsi.export_wiki as WIKI_MOD
+        h1_slug = WIKI_MOD._slug("root claim")
+        self.assertNotIn(f"[[{h1_slug}]]", text)
+
+    def test_links_to_parent_created_in_same_export_batch_are_kept(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        store = RecordStore(task)
+        store.add_node(HypothesisNode(id="h1", claim="a parent hypothesis", investigation_plan="p",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
+        store.add_node(HypothesisNode(id="h2", claim="a child hypothesis", investigation_plan="p2",
+                                      parents=["h1"], operation="evolve",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False)
+        n = WIKI.export(task, wiki_dir, select_top_n=5)   # both get exported in the same run
+        self.assertEqual(n, 2)
+        import discovery_rsi.export_wiki as WIKI_MOD
+        slugs = WIKI_MOD._unique_slugs(store.nodes())
+        child_text = open(os.path.join(wiki_dir, "wiki", "thesis", f"{slugs['h2']}.md")).read()
+        self.assertIn(f"[[{slugs['h1']}]]", child_text)   # parent exists (created this run) -> kept
+
+    def test_working_thesis_linked_when_present(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=True)
+        WIKI.export(task, wiki_dir, select_top_n=1)
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        files = [f for f in os.listdir(thesis_dir) if f != "working-thesis.md"]
+        text = open(os.path.join(thesis_dir, files[0])).read()
+        self.assertIn("[[working-thesis]]", text)
+
+    def test_index_thesis_section_gets_entries_idempotently_other_sections_untouched(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        index_text = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
+        thesis_section = index_text.split("## Thesis", 1)[1].split("## Synthesis", 1)[0]
+        self.assertNotIn("_None yet._", thesis_section, "Thesis placeholder must be replaced, not left")
+        synthesis_section = index_text.split("## Synthesis", 1)[1].split("## Queries", 1)[0]
+        self.assertIn("_None yet._", synthesis_section)   # a section we never touch stays as-is
+        self.assertIn("## Overview", index_text)
+        self.assertIn("[[overview]] — what this wiki covers", index_text)   # untouched
+        self.assertIn("## Queries", index_text)
+        self.assertIn("[[some-query]]", index_text)   # untouched
+        bullet_count_first = thesis_section.count("- [[")
+        self.assertGreaterEqual(bullet_count_first, 2)   # h1 and h2 from _seed()
+
+        # exporting again must not duplicate entries (idempotent)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        index_text2 = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
+        thesis_section2 = index_text2.split("## Thesis", 1)[1].split("## Synthesis", 1)[0]
+        self.assertEqual(thesis_section.count("- [["), thesis_section2.count("- [["))
+
+    def test_index_creates_thesis_heading_in_schema_order_when_missing(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITHOUT_THESIS_HEADING)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        index_text = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
+        overview_pos = index_text.index("## Overview")
+        thesis_pos = index_text.index("## Thesis")
+        queries_pos = index_text.index("## Queries")
+        self.assertTrue(overview_pos < thesis_pos < queries_pos, "Thesis must land between Overview and Queries")
+
+    def test_log_entry_appended_in_schema_format_idempotent_for_same_count(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_log=True)
+        import re as _re
+        n = WIKI.export(task, wiki_dir, select_top_n=5)
+        log_text = open(os.path.join(wiki_dir, "wiki", "log.md")).read()
+        pattern = _re.compile(rf"^## \[\d{{4}}-\d{{2}}-\d{{2}}\] research \| DiscoveryRSI export \({n} hypotheses\)$", _re.M)
+        self.assertRegex(log_text, pattern)
+        self.assertEqual(len(pattern.findall(log_text)), 1)
+        WIKI.export(task, wiki_dir, select_top_n=5)   # same count again -> no duplicate heading
+        log_text2 = open(os.path.join(wiki_dir, "wiki", "log.md")).read()
+        self.assertEqual(len(pattern.findall(log_text2)), 1)
+
+    def test_no_log_md_means_no_log_file_created(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_log=False)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        self.assertFalse(os.path.isfile(os.path.join(wiki_dir, "wiki", "log.md")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,17 @@ This module only writes files; it never calls the LLM Wiki app's API (no ``resca
 test. The caller (a human, or an orchestrating session) decides when to point the wiki app at the
 directory and re-embed. Tests must pass a throwaway temp directory as ``wiki_path``, never a real
 wiki project path.
+
+Integration with the target wiki's own lint (2026-10-26 review, verified by running the wiki's
+real ``scripts/wiki-lint.py`` against an exported page): a wikilink is only ever emitted (in
+``related:``/``parents:`` frontmatter and the body ``## Related`` section) to a slug that already
+exists somewhere under ``<wiki>/wiki/`` or that this same export call is also creating
+(``_existing_wiki_slugs``) -- never a page that doesn't exist, which the lint flags as a broken
+link. Every exported page is also idempotently added to ``wiki/index.md``'s ``## Thesis`` section
+(``_update_index``, created in schema.md's catalog order if the heading is missing, never
+touching any other section or duplicating an entry) -- the lint separately flags any typed page
+not listed there. ``_append_log_entry`` appends one ``## [date] research | ...`` entry to
+``wiki/log.md`` if that file exists, matching schema.md's log-heading format.
 """
 from __future__ import annotations
 
@@ -52,7 +63,7 @@ def _yaml_list(items: list[str]) -> str:
     return f"[{', '.join(_q(i) for i in items)}]"
 
 
-def _page(node, parents_slugs: list[str], today: str) -> str:
+def _page(node, parents_slugs: list[str], related_slugs: list[str], today: str) -> str:
     dc = node.decision_criteria or {}
     criteria = [f"support: {dc.get('support', '')}", f"weaken: {dc.get('weaken', '')}", f"unclear: {dc.get('unclear', '')}"]
     claim_flat = _scalar(node.claim)
@@ -63,7 +74,7 @@ def _page(node, parents_slugs: list[str], today: str) -> str:
         "type: thesis",
         f"title: {_q(title)}",
         "tags: " + _yaml_list(["discoveryrsi"]),
-        "related: " + _yaml_list([]),
+        "related: " + _yaml_list([f"[[{s}]]" for s in related_slugs]),
         "sources: " + _yaml_list(sources),
         f"created: {today}",
         f"updated: {today}",
@@ -80,6 +91,10 @@ def _page(node, parents_slugs: list[str], today: str) -> str:
     ]
     evidence_lines = "\n".join(f"- {e}" for e in sources) or "- (none yet — hypothesis not yet investigated)"
     alt_lines = "\n".join(f"- {a}" for a in (node.alternative_explanations or [])) or "- (none recorded)"
+    # Only ever link pages that actually exist (or are created by this same export run) --
+    # review 2026-10-26: a hardcoded "[[discovery-rsi]]" link was a broken link in every real
+    # target wiki, since no such page exists there. related_slugs is pre-filtered by export().
+    related_lines = "\n".join(f"- [[{s}]]" for s in related_slugs) or "- (no existing related page to link yet)"
     body = [
         f"# {title}",
         "",
@@ -111,7 +126,7 @@ def _page(node, parents_slugs: list[str], today: str) -> str:
         "",
         "## Related",
         "",
-        "- [[discovery-rsi]]",
+        related_lines,
         "",
         "## Sources",
         "",
@@ -143,6 +158,121 @@ def _unique_slugs(nodes: dict) -> dict[str, str]:
     return slugs
 
 
+def _existing_wiki_slugs(wiki_path: str) -> set[str]:
+    """Every page slug that already exists anywhere under ``<wiki>/wiki/`` (any subfolder --
+    thesis/, queries/, hardware/, ...), by filename. Used so a wikilink is only ever emitted to a
+    page that is actually there (review 2026-10-26: a page that links a nonexistent page fails
+    the target wiki's lint as a broken link)."""
+    wiki_root = os.path.join(wiki_path, "wiki")
+    slugs: set[str] = set()
+    if os.path.isdir(wiki_root):
+        for _, _, filenames in os.walk(wiki_root):
+            for fn in filenames:
+                if fn.endswith(".md"):
+                    slugs.add(fn[:-3])
+    return slugs
+
+
+# wiki/index.md's catalog order (schema.md -> "Index Format"): a heading we have to create gets
+# inserted before the first LATER heading that already exists, never just appended at the end.
+_INDEX_HEADING_ORDER = ("Overview", "Thesis", "Synthesis", "Decisions", "Queries", "Hardware",
+                        "Concepts", "Software", "Benchmarks", "Comparisons", "Entities", "Sources",
+                        "Methodology")
+_NONE_YET = "_None yet._"
+
+
+def _update_index(wiki_path: str, entries: list[tuple[str, str]]) -> None:
+    """Idempotently add ``- [[slug]] — <one-line hypothesis>`` under wiki/index.md's ``## Thesis``
+    heading (created, in schema order, if missing). Never duplicates an existing ``[[slug]]``
+    entry already in that section; never touches any other section. No-op if ``entries`` is
+    empty (e.g. every selected hypothesis is already indexed)."""
+    if not entries:
+        return
+    index_path = os.path.join(wiki_path, "wiki", "index.md")
+    if os.path.isfile(index_path):
+        with open(index_path, "r", encoding="utf-8") as f:
+            text = f.read()
+    else:
+        os.makedirs(os.path.dirname(index_path), exist_ok=True)
+        text = "# Wiki Index\n\n"
+    lines = text.splitlines()
+
+    thesis_idx, section_end = None, len(lines)
+    for i, ln in enumerate(lines):
+        if re.match(r"^## Thesis\s*$", ln):
+            thesis_idx = i
+            section_end = len(lines)
+            for j in range(i + 1, len(lines)):
+                if re.match(r"^## ", lines[j]):
+                    section_end = j
+                    break
+            break
+
+    already_listed: set[str] = set()
+    if thesis_idx is not None:
+        for ln in lines[thesis_idx + 1:section_end]:
+            m = re.match(r"-\s*\[\[([^\]]+)\]\]", ln.strip())
+            if m:
+                already_listed.add(m.group(1))
+
+    new_bullets = []
+    for slug, one_liner in entries:
+        if slug in already_listed:
+            continue
+        new_bullets.append(f"- [[{slug}]] — {_scalar(one_liner)[:120]}")
+        already_listed.add(slug)
+    if not new_bullets:
+        return   # every selected hypothesis is already listed -- nothing to add (idempotent)
+
+    if thesis_idx is None:
+        insert_at = len(lines)
+        for heading in _INDEX_HEADING_ORDER[_INDEX_HEADING_ORDER.index("Thesis") + 1:]:
+            found = next((i for i, ln in enumerate(lines) if re.match(rf"^## {re.escape(heading)}\s*$", ln)), None)
+            if found is not None:
+                insert_at = found
+                break
+        block = ["## Thesis", ""] + new_bullets + [""]
+        lines[insert_at:insert_at] = block
+    else:
+        section = lines[thesis_idx + 1:section_end]
+        if all(ln.strip() in ("", _NONE_YET) for ln in section):
+            lines[thesis_idx + 1:section_end] = [""] + new_bullets + [""]
+        else:
+            insert_rel = len(section)
+            while insert_rel > 0 and section[insert_rel - 1].strip() == "":
+                insert_rel -= 1
+            lines[thesis_idx + 1 + insert_rel:thesis_idx + 1 + insert_rel] = new_bullets
+
+    new_text = "\n".join(lines)
+    if not new_text.endswith("\n"):
+        new_text += "\n"
+    with open(index_path, "w", encoding="utf-8") as f:
+        f.write(new_text)
+
+
+_LOG_HEADING_RE = re.compile(r"^## \[\d{4}-\d{2}-\d{2}\] research \| .+$", re.M)
+
+
+def _append_log_entry(wiki_path: str, count: int) -> None:
+    """Append one ``## [YYYY-MM-DD] research | DiscoveryRSI export (<n> hypotheses)`` entry to
+    wiki/log.md, only if that file already exists (log.md is append-only by convention; we never
+    create it). No-op if ``count`` is 0."""
+    if count <= 0:
+        return
+    log_path = os.path.join(wiki_path, "wiki", "log.md")
+    if not os.path.isfile(log_path):
+        return
+    today = now_iso()[:10]
+    heading = f"## [{today}] research | DiscoveryRSI export ({count} hypotheses)"
+    assert _LOG_HEADING_RE.match(heading)   # must match schema.md's own log-heading format
+    with open(log_path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if heading in text:
+        return   # idempotent: the exact same day+count entry is not duplicated
+    with open(log_path, "w", encoding="utf-8") as f:
+        f.write(text.rstrip() + "\n\n" + heading + "\n")
+
+
 def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) -> int:
     store = RecordStore(task)
     nodes = store.nodes()
@@ -153,19 +283,34 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
     slugs = _unique_slugs(nodes)
     thesis_dir = os.path.join(wiki_path, "wiki", "thesis")
     os.makedirs(thesis_dir, exist_ok=True)
+
+    existing = _existing_wiki_slugs(wiki_path)
+    # Pages this same export run is about to create also count as "existing" for cross-linking
+    # purposes (e.g. a child hypothesis linking a parent selected in the same batch).
+    existing_after_this_run = existing | {slugs[nid] for nid in selected}
+
     n = 0
+    index_entries: list[tuple[str, str]] = []
     for nid in selected:
         node = nodes[nid]
-        parent_slugs = [slugs.get(p, p) for p in node.parents]
+        parent_slugs_all = [slugs.get(p, p) for p in node.parents]
+        parent_slugs = [s for s in parent_slugs_all if s in existing_after_this_run]
+        related_slugs = list(parent_slugs)
+        if "working-thesis" in existing_after_this_run and "working-thesis" not in related_slugs:
+            related_slugs.append("working-thesis")
         path = os.path.join(thesis_dir, f"{slugs[nid]}.md")
         if os.path.isfile(path) and not force:
             with open(path, "r", encoding="utf-8") as f:
-                existing = f.read()
-            if _q(node.claim) not in existing:
+                existing_text = f.read()
+            if _q(node.claim) not in existing_text:
                 raise FileExistsError(
                     f"{path} already holds a different page (same slug, different hypothesis); "
                     f"pass force=True to overwrite")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(_page(node, parent_slugs, today))
+            f.write(_page(node, parent_slugs, related_slugs, today))
+        index_entries.append((slugs[nid], node.claim))
         n += 1
+
+    _update_index(wiki_path, index_entries)
+    _append_log_entry(wiki_path, n)
     return n
