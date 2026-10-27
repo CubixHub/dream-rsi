@@ -139,6 +139,34 @@ class TestApplyPatches(unittest.TestCase):
         self.assertTrue(lineage["v001"]["rejected"])
         self.assertIn("hypothesis_a", lineage["v001"]["reason"])
 
+    def test_template_guard_rejection_does_not_get_overwritten_by_a_later_proposal(self):
+        """A template-integrity-guard rejection never touches ``current.json`` (unlike a dev-eval
+        rejection it doesn't even reach dev-eval), so a naive ``current_version() + 1`` would
+        recompute the SAME version number next cycle and silently overwrite v001's rejection
+        record with a fresh (possibly valid) lineage entry -- destroying the paper's "earlier
+        designs kept" guarantee even though no ``HarnessError`` is raised (the directory was
+        already removed). The next proposal must get a genuinely new version number instead."""
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        H.ensure_v0_recorded(task)
+        v1 = H.apply_patches(task, {
+            "patches": [{"role": "critique", "mode": "replace_section", "section": "Hypothesis A",
+                        "text": "no placeholder here at all"}],
+            "rationale": "bad patch"})
+        self.assertIsNone(v1)
+        lineage_after_reject = json.load(open(task.path("harness", "lineage.json")))
+        self.assertTrue(lineage_after_reject["v001"]["rejected"])
+
+        v2 = H.apply_patches(task, {"patches": [{"role": "critique", "mode": "append", "text": "GOOD PATCH"}],
+                                    "rationale": "good patch"})
+        self.assertEqual(v2, 2, "must not recompute the already-rejected v001")
+        with open(os.path.join(H.harness_dir(task, 2), "role_critique.md")) as f:
+            self.assertIn("GOOD PATCH", f.read())
+        lineage_final = json.load(open(task.path("harness", "lineage.json")))
+        self.assertTrue(lineage_final["v001"]["rejected"], "v001's rejection record must survive, not be overwritten")
+        self.assertIn("hypothesis_a", lineage_final["v001"]["reason"])
+        self.assertNotIn("rejected", lineage_final["v002"])
+
 
 class TestAcceptance(unittest.TestCase):
     def setUp(self):
@@ -175,6 +203,44 @@ class TestAcceptance(unittest.TestCase):
         v1 = H.apply_patches(self.task, {"patches": [], "rationale": "test"})
         verdict = H.accept(self.task, v1, fake_run_research, _no_op_log)
         self.assertFalse(verdict["accepted"])
+        self.assertEqual(H.current_version(self.task), H.INCUMBENT_VERSION)
+
+    def test_second_replay_cycle_after_rejected_candidate_does_not_collide(self):
+        """Regression for a live-run crash: cycle 0 proposes v001, dev-eval ties/rejects it (so
+        ``current.json`` stays on the incumbent v000 while v001's directory and lineage entry
+        survive), then cycle 1's replay must create v002 -- not recompute v001 and hit
+        ``HarnessError: harness v001 already exists``."""
+        def tie_run_research(prompts_dir, sub_root, questions, rounds):
+            sub_task, _ = _make_task(name=os.path.basename(sub_root))
+            return _seed_empty_run(sub_task)   # identical (empty) metrics -> tie -> rejected
+
+        v1 = H.apply_patches(self.task, {"patches": [{"role": "critique", "mode": "append", "text": "CYCLE0"}],
+                                          "rationale": "cycle 0"})
+        self.assertEqual(v1, 1)
+        verdict1 = H.accept(self.task, v1, tie_run_research, _no_op_log)
+        self.assertFalse(verdict1["accepted"])
+        self.assertEqual(H.current_version(self.task), H.INCUMBENT_VERSION)
+        # the rejected candidate's directory and lineage entry are kept, not overwritten
+        self.assertTrue(os.path.isdir(H.harness_dir(self.task, 1)))
+        lineage_after_cycle0 = json.load(open(self.task.path("harness", "lineage.json")))
+        self.assertIn("v001", lineage_after_cycle0)
+        self.assertNotIn("rejected", lineage_after_cycle0["v001"])   # dev-eval reject, not template-guard
+
+        # cycle 1's replay: apply_patches must not try to recreate v001
+        v2 = H.apply_patches(self.task, {"patches": [{"role": "critique", "mode": "append", "text": "CYCLE1"}],
+                                          "rationale": "cycle 1"})
+        self.assertEqual(v2, 2)
+        with open(os.path.join(H.harness_dir(self.task, 2), "role_critique.md")) as f:
+            self.assertIn("CYCLE1", f.read())
+        # v001's prompt set (and its lineage entry) is untouched by cycle 1's patch
+        with open(os.path.join(H.harness_dir(self.task, 1), "role_critique.md")) as f:
+            self.assertNotIn("CYCLE1", f.read())
+        lineage_after_cycle1 = json.load(open(self.task.path("harness", "lineage.json")))
+        self.assertIn("v001", lineage_after_cycle1)
+        self.assertEqual(lineage_after_cycle1["v002"]["parent"], "v000")
+
+        verdict2 = H.accept(self.task, v2, tie_run_research, _no_op_log)
+        self.assertFalse(verdict2["accepted"])
         self.assertEqual(H.current_version(self.task), H.INCUMBENT_VERSION)
 
 

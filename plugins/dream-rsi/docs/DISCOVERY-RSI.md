@@ -151,7 +151,7 @@ discoveryrsi step                 # or /dream-rsi:discover-run in a Claude Code 
 discoveryrsi status --brief
 discoveryrsi credit                # pure-python ledger, zero agent calls
 discoveryrsi export-sft --out sft.jsonl
-discoveryrsi export-wiki --wiki /path/to/wiki/project --top-n 10
+discoveryrsi export-wiki --wiki /path/to/wiki/project --top-n 10   # --page-type thesis to file as a working thesis instead of a query (default)
 ```
 
 Default worker/model: Antigravity CLI `agy` for every role (`DREAMRSI_DEFAULT_WORKER` env

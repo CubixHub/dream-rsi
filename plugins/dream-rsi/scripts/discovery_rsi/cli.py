@@ -191,8 +191,8 @@ def cmd_export_sft(args):
 
 def cmd_export_wiki(args):
     task = _task(args)
-    n = WIKI.export(task, args.wiki, select_top_n=args.top_n, force=args.force)
-    print(json.dumps({"ok": True, "wiki": args.wiki, "pages_written": n}))
+    n = WIKI.export(task, args.wiki, select_top_n=args.top_n, force=args.force, page_type=args.page_type)
+    print(json.dumps({"ok": True, "wiki": args.wiki, "pages_written": n, "page_type": args.page_type}))
 
 
 def cmd_mcp(args):
@@ -264,6 +264,9 @@ def build_parser():
 
     ew = sp.add_parser("export-wiki", help="write selected hypotheses as LLM Wiki pages")
     ew.add_argument("--wiki", required=True); ew.add_argument("--top-n", dest="top_n", type=int, default=10)
+    ew.add_argument("--page-type", dest="page_type", choices=["query", "thesis"], default="query",
+                    help="a DiscoveryRSI hypothesis is an open question by default (query); use "
+                         "thesis to file it as this project's own working hypothesis instead")
     ew.add_argument("--force", action="store_true", help="overwrite a different page already at a colliding slug")
     ew.set_defaults(fn=cmd_export_wiki)
 

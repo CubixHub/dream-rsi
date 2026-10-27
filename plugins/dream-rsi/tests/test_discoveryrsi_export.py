@@ -133,7 +133,10 @@ class TestExportSft(unittest.TestCase):
 
 
 class TestExportWiki(unittest.TestCase):
-    def test_export_writes_thesis_pages_to_temp_dir_only(self):
+    def test_export_defaults_to_query_pages_to_temp_dir_only(self):
+        # a DiscoveryRSI hypothesis is an open question, not this project's own working thesis
+        # (2026-10-27 review) -- "query" (schema.md's open-question type, wiki/queries/) is the
+        # default page type, not "thesis".
         task, root = _make_task()
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         _seed(task)
@@ -141,15 +144,68 @@ class TestExportWiki(unittest.TestCase):
         self.addCleanup(shutil.rmtree, wiki_dir, ignore_errors=True)
         n = WIKI.export(task, wiki_dir, select_top_n=5)
         self.assertEqual(n, 2)
+        queries_dir = os.path.join(wiki_dir, "wiki", "queries")
+        files = sorted(os.listdir(queries_dir))
+        self.assertEqual(len(files), 2)
+        self.assertFalse(os.path.isdir(os.path.join(wiki_dir, "wiki", "thesis")))
+        text = open(os.path.join(queries_dir, files[0])).read()
+        self.assertIn("type: query", text)
+        self.assertNotIn("thesis_status:", text)   # thesis_status is a thesis-only field
+        self.assertIn("hypothesis:", text)
+        self.assertIn("decision_criteria:", text)
+        self.assertIn("alternatives:", text)
+        self.assertIn("## Decision criteria", text)
+
+    def test_page_type_thesis_writes_to_wiki_thesis_with_thesis_status(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _seed(task)
+        wiki_dir = tempfile.mkdtemp(prefix="discoveryrsi-wiki-")
+        self.addCleanup(shutil.rmtree, wiki_dir, ignore_errors=True)
+        n = WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
+        self.assertEqual(n, 2)
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         files = sorted(os.listdir(thesis_dir))
         self.assertEqual(len(files), 2)
         text = open(os.path.join(thesis_dir, files[0])).read()
         self.assertIn("type: thesis", text)
-        self.assertIn("hypothesis:", text)
-        self.assertIn("decision_criteria:", text)
-        self.assertIn("alternatives:", text)
-        self.assertIn("## Decision criteria", text)
+        self.assertIn("thesis_status: speculative", text)
+
+    def test_rejects_unknown_page_type(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        wiki_dir = tempfile.mkdtemp(prefix="discoveryrsi-wiki-")
+        self.addCleanup(shutil.rmtree, wiki_dir, ignore_errors=True)
+        with self.assertRaises(ValueError):
+            WIKI.export(task, wiki_dir, select_top_n=5, page_type="synthesis")
+
+
+class TestExportWikiSlugFromTitle(unittest.TestCase):
+    """2026-10-27 review, a live export of a real agy DiscoveryRSI run: a long claim that quoted a
+    wiki path inline produced a slug built from its first 60 characters, bleeding stop-words and
+    the quoted path into the filename (e.g. "on-a-32-chip-tenstorrent-galaxy-mesh-wiki-hardware-
+    galaxy-md"). Slugs are now built from <=8 meaningful words with stop-words and path-like
+    tokens removed first."""
+
+    def test_path_like_token_and_stopwords_dropped_from_slug(self):
+        claim = ("On a 32-chip Tenstorrent Galaxy mesh (wiki/hardware/galaxy.md), does routing "
+                 "change throughput?")
+        slug = WIKI._slug(claim)
+        self.assertNotIn("wiki", slug)
+        self.assertNotIn("md", slug.split("-"))
+        self.assertNotIn("galaxy-md", slug)
+        self.assertNotIn("-on-", f"-{slug}-")   # "on" is a stop-word
+
+    def test_slug_capped_at_eight_meaningful_words(self):
+        claim = "Does caching the last several tool results across many agentic sessions reduce cost?"
+        slug = WIKI._slug(claim)
+        self.assertLessEqual(len(slug.split("-")), 8)
+
+    def test_all_stopword_claim_falls_back_to_raw_words(self):
+        # pathological: nothing but stop-words -- must still produce a non-empty slug.
+        slug = WIKI._slug("Is it of the and or to")
+        self.assertTrue(slug)
+        self.assertNotEqual(slug, "hypothesis")
 
 
 class TestExportWikiAdversarialFrontmatter(unittest.TestCase):
@@ -166,7 +222,7 @@ class TestExportWikiAdversarialFrontmatter(unittest.TestCase):
                                       alternative_explanations=[alt], evidence=[source]))
         wiki_dir = tempfile.mkdtemp(prefix="discoveryrsi-wiki-adv-")
         self.addCleanup(shutil.rmtree, wiki_dir, ignore_errors=True)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         path = os.path.join(thesis_dir, os.listdir(thesis_dir)[0])
         with open(path, "r", encoding="utf-8") as f:
@@ -245,7 +301,7 @@ class TestExportWikiSlugUniqueness(unittest.TestCase):
                                       decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
         wiki_dir = tempfile.mkdtemp(prefix="discoveryrsi-wiki-slug-")
         self.addCleanup(shutil.rmtree, wiki_dir, ignore_errors=True)
-        n = WIKI.export(task, wiki_dir, select_top_n=5)
+        n = WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         self.assertEqual(n, 2)
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         files = sorted(os.listdir(thesis_dir))
@@ -270,9 +326,9 @@ class TestExportWikiSlugUniqueness(unittest.TestCase):
         store.add_node(HypothesisNode(id="h1", claim="Does X help Y?", investigation_plan="p",
                                       decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
         with self.assertRaises(FileExistsError):
-            WIKI.export(task, wiki_dir, select_top_n=5)
+            WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         # force=True is the explicit opt-in to overwrite
-        n = WIKI.export(task, wiki_dir, select_top_n=5, force=True)
+        n = WIKI.export(task, wiki_dir, select_top_n=5, force=True, page_type="thesis")
         self.assertEqual(n, 1)
 
 
@@ -375,7 +431,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         _seed(task)
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_working_thesis=False)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         for fn in os.listdir(thesis_dir):
             text = open(os.path.join(thesis_dir, fn)).read()
@@ -395,7 +451,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         # export ONLY h2 (top-ranked by credit since it's the only one with any contribution/credit
         # path here -- select_top_n=1 picks whichever ranks first, so just assert on whichever file
         # got written instead of hardcoding which node).
-        WIKI.export(task, wiki_dir, select_top_n=1)
+        WIKI.export(task, wiki_dir, select_top_n=1, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         files = os.listdir(thesis_dir)
         self.assertEqual(len(files), 1)
@@ -419,7 +475,7 @@ class TestExportWikiIntegration(unittest.TestCase):
                                       decision_criteria={"support": "s", "weaken": "w", "unclear": "u"}))
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_working_thesis=False)
-        n = WIKI.export(task, wiki_dir, select_top_n=5)   # both get exported in the same run
+        n = WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")   # both get exported in the same run
         self.assertEqual(n, 2)
         import discovery_rsi.export_wiki as WIKI_MOD
         slugs = WIKI_MOD._unique_slugs(store.nodes())
@@ -432,7 +488,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         _seed(task)
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_working_thesis=True)
-        WIKI.export(task, wiki_dir, select_top_n=1)
+        WIKI.export(task, wiki_dir, select_top_n=1, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         files = [f for f in os.listdir(thesis_dir) if f != "working-thesis.md"]
         text = open(os.path.join(thesis_dir, files[0])).read()
@@ -444,7 +500,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         _seed(task)
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         index_text = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
         thesis_section = index_text.split("## Thesis", 1)[1].split("## Synthesis", 1)[0]
         self.assertNotIn("_None yet._", thesis_section, "Thesis placeholder must be replaced, not left")
@@ -458,7 +514,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         self.assertGreaterEqual(bullet_count_first, 2)   # h1 and h2 from _seed()
 
         # exporting again must not duplicate entries (idempotent)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         index_text2 = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
         thesis_section2 = index_text2.split("## Thesis", 1)[1].split("## Synthesis", 1)[0]
         self.assertEqual(thesis_section.count("- [["), thesis_section2.count("- [["))
@@ -469,7 +525,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         _seed(task)
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITHOUT_THESIS_HEADING)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         index_text = open(os.path.join(wiki_dir, "wiki", "index.md")).read()
         overview_pos = index_text.index("## Overview")
         thesis_pos = index_text.index("## Thesis")
@@ -483,12 +539,12 @@ class TestExportWikiIntegration(unittest.TestCase):
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_log=True)
         import re as _re
-        n = WIKI.export(task, wiki_dir, select_top_n=5)
+        n = WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         log_text = open(os.path.join(wiki_dir, "wiki", "log.md")).read()
         pattern = _re.compile(rf"^## \[\d{{4}}-\d{{2}}-\d{{2}}\] research \| DiscoveryRSI export \({n} hypotheses\)$", _re.M)
         self.assertRegex(log_text, pattern)
         self.assertEqual(len(pattern.findall(log_text)), 1)
-        WIKI.export(task, wiki_dir, select_top_n=5)   # same count again -> no duplicate heading
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")   # same count again -> no duplicate heading
         log_text2 = open(os.path.join(wiki_dir, "wiki", "log.md")).read()
         self.assertEqual(len(pattern.findall(log_text2)), 1)
 
@@ -498,7 +554,7 @@ class TestExportWikiIntegration(unittest.TestCase):
         _seed(task)
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_log=False)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         self.assertFalse(os.path.isfile(os.path.join(wiki_dir, "wiki", "log.md")))
 
 
@@ -523,7 +579,7 @@ class TestExportWikiEvidenceResolution(unittest.TestCase):
                                       evidence=evidence))
         wiki_dir = self._wiki_dir()
         _write_wiki_fixture(wiki_dir, with_working_thesis=False, **fixture_kwargs)
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         text = open(os.path.join(thesis_dir, os.listdir(thesis_dir)[0])).read()
         meta, body = parse_frontmatter(text)
@@ -588,11 +644,36 @@ class TestExportWikiEvidenceResolution(unittest.TestCase):
         store.add_node(HypothesisNode(id="h1", claim="a claim", investigation_plan="p",
                                       decision_criteria={"support": "s", "weaken": "w", "unclear": "u"},
                                       evidence=["raw/sources/docs/preexisting.md: directly cited by repo path"]))
-        WIKI.export(task, wiki_dir, select_top_n=5)
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
         thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
         text = open(os.path.join(thesis_dir, os.listdir(thesis_dir)[0])).read()
         meta, _ = parse_frontmatter(text)
         self.assertEqual(meta["sources"], ["raw/sources/docs/preexisting.md"])
+
+    def test_existing_wiki_internal_page_path_becomes_a_wikilink(self):
+        # 2026-10-27 review: a live export had written "wiki/concepts/tensix-core.md" literally
+        # into sources: -- schema.md only documents a raw/ path, a [[source-slug]] link, or a URL
+        # there, so a reference to another WIKI page (as opposed to a raw/ capture) must become a
+        # [[wikilink]] instead of a bare path, the same way related:/parents: already do.
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False)
+        concepts_dir = os.path.join(wiki_dir, "wiki", "concepts")
+        os.makedirs(concepts_dir, exist_ok=True)
+        with open(os.path.join(concepts_dir, "tensix-core.md"), "w") as f:
+            f.write('---\ntype: concept\n---\n\n# Tensix core\n')
+        store = RecordStore(task)
+        store.add_node(HypothesisNode(id="h1", claim="a claim", investigation_plan="p",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"},
+                                      evidence=["wiki/concepts/tensix-core.md: directly cited wiki page"]))
+        WIKI.export(task, wiki_dir, select_top_n=5, page_type="thesis")
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        text = open(os.path.join(thesis_dir, os.listdir(thesis_dir)[0])).read()
+        meta, body = parse_frontmatter(text)
+        self.assertEqual(meta["sources"], ["[[tensix-core]]"])
+        self.assertNotIn("wiki/concepts/tensix-core.md", text)
+        self.assertIn("[[tensix-core]]", body)
 
 
 if __name__ == "__main__":

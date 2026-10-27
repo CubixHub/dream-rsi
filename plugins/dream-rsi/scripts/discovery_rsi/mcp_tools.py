@@ -59,9 +59,10 @@ TOOLS = [
     {"name": "discoveryrsi_export_sft", "description": "Write credit-weighted JSONL (history transcript paths + weights + supervised spans) for anyone who later wants to fine-tune. This plugin does not train.",
      "inputSchema": {"type": "object", "properties": {"root": {"type": "string"}, "project_dir": {"type": "string"},
                                                        "out": {"type": "string"}}, "required": ["out"]}},
-    {"name": "discoveryrsi_export_wiki", "description": "Write selected hypotheses as LLM Wiki thesis pages (files on disk only; never registers/embeds them).",
+    {"name": "discoveryrsi_export_wiki", "description": "Write selected hypotheses as LLM Wiki query (default) or thesis pages (files on disk only; never registers/embeds them).",
      "inputSchema": {"type": "object", "properties": {"root": {"type": "string"}, "project_dir": {"type": "string"},
-                                                       "wiki": {"type": "string"}, "top_n": {"type": "integer"}}, "required": ["wiki"]}},
+                                                       "wiki": {"type": "string"}, "top_n": {"type": "integer"},
+                                                       "page_type": {"type": "string", "enum": ["query", "thesis"]}}, "required": ["wiki"]}},
 ]
 
 
@@ -101,6 +102,8 @@ def call_tool(name: str, a: dict) -> str:
         args = ["export-wiki", "--wiki", a["wiki"]]
         if a.get("top_n"):
             args += ["--top-n", str(a["top_n"])]
+        if a.get("page_type"):
+            args += ["--page-type", str(a["page_type"])]
         return _run(args, ra)
     return f"error: unknown tool {name}"
 

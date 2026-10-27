@@ -80,6 +80,37 @@ def current_prompts_dir(task) -> str:
     return harness_dir(task, v)
 
 
+def _next_unused_version(task) -> int:
+    """The lowest version number above every version already *attempted* (lineage entry or
+    on-disk ``harness/v<NNN>/`` directory), not merely ``current_version(task) + 1``.
+
+    ``current.json`` only moves forward when a candidate is *accepted* (:func:`accept`); a
+    candidate that loses the matched dev-eval (or ties) leaves the incumbent in place in
+    ``current.json`` while its directory and ``lineage.json`` entry remain on disk (the paper
+    keeps parents and earlier designs -- rejected candidates are not overwritten). Deriving the
+    next version from ``current_version() + 1`` therefore recomputes an already-used number on
+    the next replay cycle and collides with that surviving directory
+    (``HarnessError: harness v001 already exists``, seen in a live run whose cycle 0 candidate
+    v001 tied the incumbent and was rejected, then cycle 1 tried to create v001 again). Dream-RSI's
+    own policy versioning (``dream.py``'s ``ds["versions"]``) avoids this by recording every
+    attempted ``m``, accepted or not, and basing the next one on that whole list -- mirrored here
+    via ``lineage.json`` (plus a directory scan as a belt-and-suspenders check) instead of the
+    single current-version pointer."""
+    used = {INCUMBENT_VERSION}
+    lineage = read_json(task.path("harness", "lineage.json")) or {}
+    for key in lineage:
+        m = re.match(r"^v(\d+)$", key)
+        if m:
+            used.add(int(m.group(1)))
+    harness_root = task.path("harness")
+    if os.path.isdir(harness_root):
+        for name in os.listdir(harness_root):
+            m = re.match(r"^v(\d+)$", name)
+            if m and os.path.isdir(os.path.join(harness_root, name)):
+                used.add(int(m.group(1)))
+    return max(used) + 1
+
+
 def ensure_v0_recorded(task) -> None:
     v0 = harness_dir(task, INCUMBENT_VERSION)
     if not os.path.isdir(v0):
@@ -184,7 +215,7 @@ def apply_patches(task, patches_doc: dict) -> int | None:
     ``harness/lineage.json`` so the attempt is auditable)."""
     ensure_v0_recorded(task)
     base_v = current_version(task)
-    next_v = base_v + 1
+    next_v = _next_unused_version(task)
     src = current_prompts_dir(task)
     dst = harness_dir(task, next_v)
     if os.path.isdir(dst):

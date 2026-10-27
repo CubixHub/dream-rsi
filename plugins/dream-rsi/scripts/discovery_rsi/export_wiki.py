@@ -1,10 +1,16 @@
-"""``discoveryrsi export-wiki`` -- write selected hypotheses as LLM Wiki ``thesis`` pages.
+"""``discoveryrsi export-wiki`` -- write selected hypotheses as LLM Wiki ``query`` or ``thesis`` pages.
 
-Writes plain Markdown files to disk (``<wiki>/wiki/thesis/<slug>.md``) matching a wiki project's
-``schema.md`` Hypothesis format (``type: thesis``, frontmatter ``hypothesis`` / ``decision_criteria``
-as ``["support: ...", "weaken: ...", "unclear: ..."]`` / ``alternatives`` / ``parents``, body
-sections ``## Hypothesis`` / ``## Investigation plan`` / ``## Decision criteria`` /
-``## Alternative explanations`` / ``## Evidence so far``). This project's own research wiki
+Writes plain Markdown files to disk (``<wiki>/wiki/queries/<slug>.md`` by default, or
+``<wiki>/wiki/thesis/<slug>.md`` with ``page_type="thesis"``) matching a wiki project's
+``schema.md`` Hypothesis format (``type: query`` or ``type: thesis``, frontmatter ``hypothesis`` /
+``decision_criteria`` as ``["support: ...", "weaken: ...", "unclear: ..."]`` / ``alternatives`` /
+``parents``, body sections ``## Hypothesis`` / ``## Investigation plan`` / ``## Decision criteria``
+/ ``## Alternative explanations`` / ``## Evidence so far``). A DiscoveryRSI hypothesis is an open
+research question, not this project's own working thesis, so ``query`` -- schema.md's "what is
+known, what is missing, what would resolve it" -- is the default page type; ``--page-type thesis``
+is available for when the caller specifically wants it filed as a working hypothesis instead
+(2026-10-27 review: a batch export had been hardcoded to ``type: thesis`` under ``wiki/thesis/``
+for every hypothesis regardless of status). This project's own research wiki
 (an internal wiki project) defines exactly this shape and cites DiscoveryRSI's
 Definition 1 directly -- see its ``schema.md``.
 
@@ -31,7 +37,12 @@ section) once resolved to something the schema actually allows there -- an exist
 path, a captured raw file or wiki/sources page whose own ``url:`` matches, or a bare URL; anything
 else (free text, an internal role/history reference) is listed only under ``## Evidence so far``
 as unsourced (``"- <text> [U]"``), never fabricated into a ``sources:`` entry that would fail the
-target wiki's "source path does not exist" lint check. See ``_resolve_evidence``.
+target wiki's "source path does not exist" lint check. See ``_resolve_evidence``. A resolved path
+that falls under ``<wiki>/wiki/`` (i.e. the evidence cites another *wiki page*, not a ``raw/``
+capture) is written as a ``[[slug]]`` wikilink rather than the bare path -- schema.md's ``sources:``
+only documents three shapes (a ``raw/`` path, a ``[[source-slug]]`` link, or a URL), and a wiki page
+is cross-referenced the same way ``related:``/``parents:`` already are (2026-10-27 review, a batch
+export had written ``wiki/concepts/tensix-core.md`` literally into ``sources:``).
 """
 from __future__ import annotations
 
@@ -45,8 +56,36 @@ from .records import RecordStore
 from . import credit as C
 
 
+# Slugs are built from a short title -- up to this many *meaningful* words of the claim, not its
+# first 60 characters (2026-10-27 review: a long claim that happened to quote a wiki path inline,
+# e.g. "...on a 32-chip Tenstorrent Galaxy mesh (wiki/hardware/galaxy.md)...", produced a slug
+# like "on-a-32-chip-tenstorrent-galaxy-mesh-wiki-hardware-galaxy-md" -- stop-words and the quoted
+# path both bled into the filename). Path-like tokens (anything containing "/" or ending in a
+# common file extension) are stripped first, then common English stop-words, before taking the
+# first _TITLE_MAX_WORDS of what remains.
+_TITLE_MAX_WORDS = 8
+_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "has",
+    "have", "if", "in", "into", "is", "it", "its", "of", "on", "or", "our", "that", "the", "their",
+    "this", "to", "under", "use", "using", "via", "we", "were", "what", "when", "where", "which",
+    "who", "will", "with", "would", "you", "us", "than", "about", "each", "such", "any", "all",
+})
+_PATH_TOKEN_RE = re.compile(r"\S*/\S*|\S+\.(?:md|py|json|ya?ml|txt|pdf|csv)\b", re.I)
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _title_words(text: str, max_words: int = _TITLE_MAX_WORDS) -> list[str]:
+    """Up to ``max_words`` meaningful words for a slug: path-like tokens and stop-words are
+    dropped first; falls back to the first ``max_words`` raw words if that leaves nothing (e.g.
+    an all-stopword claim), so a slug can still be built."""
+    no_paths = _PATH_TOKEN_RE.sub(" ", text)
+    raw_words = _WORD_RE.findall(no_paths.lower())
+    meaningful = [w for w in raw_words if w not in _STOPWORDS]
+    return (meaningful or raw_words)[:max_words]
+
+
 def _slug(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    s = "-".join(_title_words(text)).strip("-")
     return s[:60] or "hypothesis"
 
 
@@ -159,6 +198,9 @@ def _resolve_evidence(entry: str, wiki_path: str, raw_by_url: dict, source_by_ur
     if ref is None:
         return {"kind": "unsourced", "cite": None, "note": entry}
     if os.path.isfile(os.path.join(wiki_path, ref)):
+        norm_ref = ref.replace(os.sep, "/").lstrip("/")
+        if norm_ref.startswith("wiki/") and norm_ref.endswith(".md"):
+            return {"kind": "wikilink", "cite": os.path.basename(norm_ref)[:-3], "note": note}
         return {"kind": "path", "cite": ref, "note": note}
     if _URL_RE.match(ref) or _BARE_HOST_RE.match(ref):
         norm = _normalize_url(ref)
@@ -179,7 +221,8 @@ def _cite_display(r: dict) -> str:
     return f"`{r['cite']}`"
 
 
-def _page(node, parents_slugs: list[str], related_slugs: list[str], resolved_evidence: list[dict], today: str) -> str:
+def _page(node, parents_slugs: list[str], related_slugs: list[str], resolved_evidence: list[dict], today: str,
+         page_type: str = "query") -> str:
     dc = node.decision_criteria or {}
     criteria = [f"support: {dc.get('support', '')}", f"weaken: {dc.get('weaken', '')}", f"unclear: {dc.get('unclear', '')}"]
     claim_flat = _scalar(node.claim)
@@ -191,7 +234,7 @@ def _page(node, parents_slugs: list[str], related_slugs: list[str], resolved_evi
                           for r in resolved_evidence if r["kind"] != "unsourced"]
     fm = [
         "---",
-        "type: thesis",
+        f"type: {page_type}",
         f"title: {_q(title)}",
         "tags: " + _yaml_list(["discoveryrsi"]),
         "related: " + _yaml_list([f"[[{s}]]" for s in related_slugs]),
@@ -205,7 +248,11 @@ def _page(node, parents_slugs: list[str], related_slugs: list[str], resolved_evi
         "decision_criteria: " + _yaml_list(criteria),
         "alternatives: " + _yaml_list(node.alternative_explanations or []),
         "parents: " + _yaml_list([f"[[{s}]]" for s in parents_slugs]),
-        "thesis_status: speculative",
+    ]
+    if page_type == "thesis":
+        # schema.md: thesis_status is a thesis-only addition to the shared thesis/query fields.
+        fm.append("thesis_status: speculative")
+    fm += [
         "---",
         "",
     ]
@@ -315,11 +362,12 @@ _INDEX_HEADING_ORDER = ("Overview", "Thesis", "Synthesis", "Decisions", "Queries
 _NONE_YET = "_None yet._"
 
 
-def _update_index(wiki_path: str, entries: list[tuple[str, str]]) -> None:
-    """Idempotently add ``- [[slug]] — <one-line hypothesis>`` under wiki/index.md's ``## Thesis``
-    heading (created, in schema order, if missing). Never duplicates an existing ``[[slug]]``
-    entry already in that section; never touches any other section. No-op if ``entries`` is
-    empty (e.g. every selected hypothesis is already indexed)."""
+def _update_index(wiki_path: str, entries: list[tuple[str, str]], heading: str = "Thesis") -> None:
+    """Idempotently add ``- [[slug]] — <one-line hypothesis>`` under wiki/index.md's
+    ``## <heading>`` heading (``"Thesis"`` or ``"Queries"``, matching ``page_type``; created, in
+    schema order, if missing). Never duplicates an existing ``[[slug]]`` entry already in that
+    section; never touches any other section. No-op if ``entries`` is empty (e.g. every selected
+    hypothesis is already indexed)."""
     if not entries:
         return
     index_path = os.path.join(wiki_path, "wiki", "index.md")
@@ -330,11 +378,12 @@ def _update_index(wiki_path: str, entries: list[tuple[str, str]]) -> None:
         os.makedirs(os.path.dirname(index_path), exist_ok=True)
         text = "# Wiki Index\n\n"
     lines = text.splitlines()
+    heading_re = re.compile(rf"^## {re.escape(heading)}\s*$")
 
-    thesis_idx, section_end = None, len(lines)
+    section_idx, section_end = None, len(lines)
     for i, ln in enumerate(lines):
-        if re.match(r"^## Thesis\s*$", ln):
-            thesis_idx = i
+        if heading_re.match(ln):
+            section_idx = i
             section_end = len(lines)
             for j in range(i + 1, len(lines)):
                 if re.match(r"^## ", lines[j]):
@@ -343,8 +392,8 @@ def _update_index(wiki_path: str, entries: list[tuple[str, str]]) -> None:
             break
 
     already_listed: set[str] = set()
-    if thesis_idx is not None:
-        for ln in lines[thesis_idx + 1:section_end]:
+    if section_idx is not None:
+        for ln in lines[section_idx + 1:section_end]:
             m = re.match(r"-\s*\[\[([^\]]+)\]\]", ln.strip())
             if m:
                 already_listed.add(m.group(1))
@@ -358,24 +407,24 @@ def _update_index(wiki_path: str, entries: list[tuple[str, str]]) -> None:
     if not new_bullets:
         return   # every selected hypothesis is already listed -- nothing to add (idempotent)
 
-    if thesis_idx is None:
+    if section_idx is None:
         insert_at = len(lines)
-        for heading in _INDEX_HEADING_ORDER[_INDEX_HEADING_ORDER.index("Thesis") + 1:]:
-            found = next((i for i, ln in enumerate(lines) if re.match(rf"^## {re.escape(heading)}\s*$", ln)), None)
+        for later_heading in _INDEX_HEADING_ORDER[_INDEX_HEADING_ORDER.index(heading) + 1:]:
+            found = next((i for i, ln in enumerate(lines) if re.match(rf"^## {re.escape(later_heading)}\s*$", ln)), None)
             if found is not None:
                 insert_at = found
                 break
-        block = ["## Thesis", ""] + new_bullets + [""]
+        block = [f"## {heading}", ""] + new_bullets + [""]
         lines[insert_at:insert_at] = block
     else:
-        section = lines[thesis_idx + 1:section_end]
+        section = lines[section_idx + 1:section_end]
         if all(ln.strip() in ("", _NONE_YET) for ln in section):
-            lines[thesis_idx + 1:section_end] = [""] + new_bullets + [""]
+            lines[section_idx + 1:section_end] = [""] + new_bullets + [""]
         else:
             insert_rel = len(section)
             while insert_rel > 0 and section[insert_rel - 1].strip() == "":
                 insert_rel -= 1
-            lines[thesis_idx + 1 + insert_rel:thesis_idx + 1 + insert_rel] = new_bullets
+            lines[section_idx + 1 + insert_rel:section_idx + 1 + insert_rel] = new_bullets
 
     new_text = "\n".join(lines)
     if not new_text.endswith("\n"):
@@ -407,7 +456,16 @@ def _append_log_entry(wiki_path: str, count: int) -> None:
         f.write(text.rstrip() + "\n\n" + heading + "\n")
 
 
-def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) -> int:
+# page_type -> (wiki/<dir>/, index.md heading). A DiscoveryRSI hypothesis defaults to "query"
+# (schema.md: an open question), not this project's own working "thesis" -- see the module
+# docstring and the --page-type CLI flag (2026-10-27 review).
+_PAGE_TYPE_DIR = {"query": "queries", "thesis": "thesis"}
+_PAGE_TYPE_INDEX_HEADING = {"query": "Queries", "thesis": "Thesis"}
+
+
+def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False, page_type: str = "query") -> int:
+    if page_type not in _PAGE_TYPE_DIR:
+        raise ValueError(f"page_type must be one of {sorted(_PAGE_TYPE_DIR)}, got {page_type!r}")
     store = RecordStore(task)
     nodes = store.nodes()
     ledger = C.compute_ledger(store, task["credit"])
@@ -415,8 +473,8 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
     selected = ranked[:select_top_n]
     today = now_iso()[:10]
     slugs = _unique_slugs(nodes)
-    thesis_dir = os.path.join(wiki_path, "wiki", "thesis")
-    os.makedirs(thesis_dir, exist_ok=True)
+    pages_dir = os.path.join(wiki_path, "wiki", _PAGE_TYPE_DIR[page_type])
+    os.makedirs(pages_dir, exist_ok=True)
 
     existing = _existing_wiki_slugs(wiki_path)
     # Pages this same export run is about to create also count as "existing" for cross-linking
@@ -434,7 +492,7 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
         if "working-thesis" in existing_after_this_run and "working-thesis" not in related_slugs:
             related_slugs.append("working-thesis")
         resolved_evidence = [_resolve_evidence(e, wiki_path, raw_by_url, source_by_url) for e in (node.evidence or [])]
-        path = os.path.join(thesis_dir, f"{slugs[nid]}.md")
+        path = os.path.join(pages_dir, f"{slugs[nid]}.md")
         if os.path.isfile(path) and not force:
             with open(path, "r", encoding="utf-8") as f:
                 existing_text = f.read()
@@ -443,10 +501,10 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
                     f"{path} already holds a different page (same slug, different hypothesis); "
                     f"pass force=True to overwrite")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(_page(node, parent_slugs, related_slugs, resolved_evidence, today))
+            f.write(_page(node, parent_slugs, related_slugs, resolved_evidence, today, page_type))
         index_entries.append((slugs[nid], node.claim))
         n += 1
 
-    _update_index(wiki_path, index_entries)
+    _update_index(wiki_path, index_entries, _PAGE_TYPE_INDEX_HEADING[page_type])
     _append_log_entry(wiki_path, n)
     return n
