@@ -24,6 +24,14 @@ link. Every exported page is also idempotently added to ``wiki/index.md``'s ``##
 touching any other section or duplicating an entry) -- the lint separately flags any typed page
 not listed there. ``_append_log_entry`` appends one ``## [date] research | ...`` entry to
 ``wiki/log.md`` if that file exists, matching schema.md's log-heading format.
+
+Evidence resolution (2026-10-27 review, a live agy DiscoveryRSI run): a hypothesis's free-text
+``evidence`` entries only ever land in frontmatter ``sources:`` (and the body ``## Sources``
+section) once resolved to something the schema actually allows there -- an existing wiki-repo
+path, a captured raw file or wiki/sources page whose own ``url:`` matches, or a bare URL; anything
+else (free text, an internal role/history reference) is listed only under ``## Evidence so far``
+as unsourced (``"- <text> [U]"``), never fabricated into a ``sources:`` entry that would fail the
+target wiki's "source path does not exist" lint check. See ``_resolve_evidence``.
 """
 from __future__ import annotations
 
@@ -63,19 +71,131 @@ def _yaml_list(items: list[str]) -> str:
     return f"[{', '.join(_q(i) for i in items)}]"
 
 
-def _page(node, parents_slugs: list[str], related_slugs: list[str], today: str) -> str:
+# ---------------------------------------------------------------------------------------------
+# Evidence resolution (2026-10-27 review, live export of a real agy DiscoveryRSI run): a
+# hypothesis's `evidence` entries are free text written by the Generation/Evolution roles
+# ("docs.tenstorrent.com/.../tensor.html: ...", "tt-metal/models/README.md (...): ...",
+# "c000r000-lead assignment brief ..."), but the target wiki's schema allows ONLY a repo-relative
+# raw/ path, a [[source-slug]] wikilink, or a URL in frontmatter `sources:`. Writing free text (or
+# a path that doesn't exist in the wiki repo) there fails the real wiki-lint's "source path does
+# not exist" check. Each entry is resolved, in order, to the first of:
+#   1. an existing path under the wiki repo (kept as-is);
+#   2. a URL (or a bare host/path like "docs.tenstorrent.com/..." -- "https://" is prepended)
+#      that matches a captured raw file's `url:` header under <wiki>/raw/sources/** (best: cites
+#      the raw capture, not the live URL);
+#   3. failing that, a URL that matches a wiki/sources/<slug>.md page's frontmatter `url:` ->
+#      `[[slug]]`;
+#   4. failing that, a bare URL/host is kept as a URL citation; anything else (free text, an
+#      internal role/history reference like "c000r000-lead...") is NOT a citable source at all --
+#      it is listed only under "## Evidence so far" as unsourced ("- <text> [U]"), never in
+#      frontmatter `sources:` and never in the body "## Sources" section.
+_URL_RE = re.compile(r"^https?://", re.I)
+_BARE_HOST_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:/\S*)?$", re.I)
+_HEADER_URL_RE = re.compile(r"^url:\s*(\S+)\s*$", re.M)
+
+
+def _split_evidence(entry: str) -> tuple[str | None, str]:
+    """``"ref: note"`` -> ``(ref, note)``; no ``": "`` separator -> ``(None, entry)`` (free text,
+    unsourced). Splits on the FIRST ``": "`` -- a URL's ``"://"`` has no space after the colon, so
+    it is never mistaken for the separator."""
+    if ": " in entry:
+        ref, _, note = entry.partition(": ")
+        return ref.strip(), note.strip()
+    return None, entry.strip()
+
+
+def _extract_header_url(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            head = f.read(4000)
+    except OSError:
+        return None
+    if not head.startswith("---"):
+        return None
+    end = head.find("\n---", 3)
+    block = head[:end] if end != -1 else head
+    m = _HEADER_URL_RE.search(block)
+    return m.group(1) if m else None
+
+
+def _normalize_url(u: str) -> str:
+    u = u.strip()
+    if not _URL_RE.match(u):
+        u = "https://" + u
+    return re.sub(r"^https?://", "", u, flags=re.I).rstrip("/").lower()
+
+
+def _scan_url_index(wiki_path: str) -> tuple[dict, dict]:
+    """``(raw_by_url, source_page_by_url)``, each ``{normalized_url: relpath_or_slug}``, built
+    once per ``export()`` call from every file's ``url:`` header under ``<wiki>/raw/sources/**``
+    and ``<wiki>/wiki/sources/*.md``."""
+    raw_by_url: dict[str, str] = {}
+    source_by_url: dict[str, str] = {}
+    raw_root = os.path.join(wiki_path, "raw", "sources")
+    if os.path.isdir(raw_root):
+        for dirpath, _, filenames in os.walk(raw_root):
+            for fn in sorted(filenames):
+                if fn.endswith(".md"):
+                    p = os.path.join(dirpath, fn)
+                    url = _extract_header_url(p)
+                    if url:
+                        raw_by_url.setdefault(_normalize_url(url), os.path.relpath(p, wiki_path))
+    sources_root = os.path.join(wiki_path, "wiki", "sources")
+    if os.path.isdir(sources_root):
+        for fn in sorted(os.listdir(sources_root)):
+            if fn.endswith(".md"):
+                p = os.path.join(sources_root, fn)
+                url = _extract_header_url(p)
+                if url:
+                    source_by_url.setdefault(_normalize_url(url), fn[:-3])
+    return raw_by_url, source_by_url
+
+
+def _resolve_evidence(entry: str, wiki_path: str, raw_by_url: dict, source_by_url: dict) -> dict:
+    """One resolved evidence entry: ``{"kind": "path"|"wikilink"|"unsourced", "cite": str|None,
+    "note": str}``. ``cite`` is a bare repo-relative path, a bare URL, or a bare slug (for
+    ``"wikilink"`` -- the caller wraps it as ``[[cite]]``); ``None`` for ``"unsourced"``."""
+    ref, note = _split_evidence(entry)
+    if ref is None:
+        return {"kind": "unsourced", "cite": None, "note": entry}
+    if os.path.isfile(os.path.join(wiki_path, ref)):
+        return {"kind": "path", "cite": ref, "note": note}
+    if _URL_RE.match(ref) or _BARE_HOST_RE.match(ref):
+        norm = _normalize_url(ref)
+        if norm in raw_by_url:
+            return {"kind": "path", "cite": raw_by_url[norm], "note": note}
+        if norm in source_by_url:
+            return {"kind": "wikilink", "cite": source_by_url[norm], "note": note}
+        full_url = ref if _URL_RE.match(ref) else "https://" + ref
+        return {"kind": "path", "cite": full_url, "note": note}
+    return {"kind": "unsourced", "cite": None, "note": entry}
+
+
+def _cite_display(r: dict) -> str:
+    if r["kind"] == "wikilink":
+        return f"[[{r['cite']}]]"
+    if _URL_RE.match(r["cite"]):
+        return r["cite"]
+    return f"`{r['cite']}`"
+
+
+def _page(node, parents_slugs: list[str], related_slugs: list[str], resolved_evidence: list[dict], today: str) -> str:
     dc = node.decision_criteria or {}
     criteria = [f"support: {dc.get('support', '')}", f"weaken: {dc.get('weaken', '')}", f"unclear: {dc.get('unclear', '')}"]
     claim_flat = _scalar(node.claim)
     title = (claim_flat[:70] + ("..." if len(claim_flat) > 70 else "")) or node.id
-    sources = node.evidence or []
+    # frontmatter sources: only citable (resolved) entries -- never free text, never an unsourced
+    # internal reference (2026-10-27 review: those fail the target wiki's "source path does not
+    # exist" lint check).
+    sources_frontmatter = [(f"[[{r['cite']}]]" if r["kind"] == "wikilink" else r["cite"])
+                          for r in resolved_evidence if r["kind"] != "unsourced"]
     fm = [
         "---",
         "type: thesis",
         f"title: {_q(title)}",
         "tags: " + _yaml_list(["discoveryrsi"]),
         "related: " + _yaml_list([f"[[{s}]]" for s in related_slugs]),
-        "sources: " + _yaml_list(sources),
+        "sources: " + _yaml_list(sources_frontmatter),
         f"created: {today}",
         f"updated: {today}",
         "status: draft",
@@ -89,7 +209,21 @@ def _page(node, parents_slugs: list[str], related_slugs: list[str], today: str) 
         "---",
         "",
     ]
-    evidence_lines = "\n".join(f"- {e}" for e in sources) or "- (none yet — hypothesis not yet investigated)"
+    # "## Evidence so far": every entry, resolved ones with their citation inline, unsourced ones
+    # flagged "[U]" (schema.md's unsourced tag) instead of a fabricated citation.
+    evidence_so_far_lines = []
+    sources_body_lines = []
+    for r in resolved_evidence:
+        note = _scalar(r["note"]) if r["note"] else ""
+        if r["kind"] == "unsourced":
+            evidence_so_far_lines.append(f"- {note} [U]")
+        else:
+            cite = _cite_display(r)
+            line = f"- {note} ({cite})" if note else f"- ({cite})"
+            evidence_so_far_lines.append(line)
+            sources_body_lines.append(line)
+    evidence_lines = "\n".join(evidence_so_far_lines) or "- (none yet — hypothesis not yet investigated)"
+    sources_lines = "\n".join(sources_body_lines) or "- (no citable source yet -- see Evidence so far)"
     alt_lines = "\n".join(f"- {a}" for a in (node.alternative_explanations or [])) or "- (none recorded)"
     # Only ever link pages that actually exist (or are created by this same export run) --
     # review 2026-10-26: a hardcoded "[[discovery-rsi]]" link was a broken link in every real
@@ -130,7 +264,7 @@ def _page(node, parents_slugs: list[str], related_slugs: list[str], today: str) 
         "",
         "## Sources",
         "",
-        evidence_lines,
+        sources_lines,
         "",
     ]
     return "\n".join(fm + body)
@@ -288,6 +422,7 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
     # Pages this same export run is about to create also count as "existing" for cross-linking
     # purposes (e.g. a child hypothesis linking a parent selected in the same batch).
     existing_after_this_run = existing | {slugs[nid] for nid in selected}
+    raw_by_url, source_by_url = _scan_url_index(wiki_path)
 
     n = 0
     index_entries: list[tuple[str, str]] = []
@@ -298,6 +433,7 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
         related_slugs = list(parent_slugs)
         if "working-thesis" in existing_after_this_run and "working-thesis" not in related_slugs:
             related_slugs.append("working-thesis")
+        resolved_evidence = [_resolve_evidence(e, wiki_path, raw_by_url, source_by_url) for e in (node.evidence or [])]
         path = os.path.join(thesis_dir, f"{slugs[nid]}.md")
         if os.path.isfile(path) and not force:
             with open(path, "r", encoding="utf-8") as f:
@@ -307,7 +443,7 @@ def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) ->
                     f"{path} already holds a different page (same slug, different hypothesis); "
                     f"pass force=True to overwrite")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(_page(node, parent_slugs, related_slugs, today))
+            f.write(_page(node, parent_slugs, related_slugs, resolved_evidence, today))
         index_entries.append((slugs[nid], node.claim))
         n += 1
 

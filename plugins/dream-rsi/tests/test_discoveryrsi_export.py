@@ -323,7 +323,12 @@ Append-only, newest at the bottom.
 """
 
 
-def _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITH_PLACEHOLDER_THESIS, with_log=True, with_working_thesis=True):
+_CAPTURED_URL = "https://docs.tenstorrent.com/tt-metal/latest/ttnn/ttnn/tensor.html"
+_SOURCE_PAGE_URL = "https://github.com/tenstorrent/tt-metal"
+
+
+def _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITH_PLACEHOLDER_THESIS, with_log=True, with_working_thesis=True,
+                        with_raw_capture=False, with_source_page=False):
     wiki_root = os.path.join(wiki_dir, "wiki")
     os.makedirs(wiki_root, exist_ok=True)
     with open(os.path.join(wiki_root, "index.md"), "w") as f:
@@ -340,6 +345,18 @@ def _write_wiki_fixture(wiki_dir, index_text=_INDEX_WITH_PLACEHOLDER_THESIS, wit
     os.makedirs(queries_dir, exist_ok=True)
     with open(os.path.join(queries_dir, "some-query.md"), "w") as f:
         f.write('---\ntype: query\n---\n\n# Some query\n')
+    if with_raw_capture:
+        raw_dir = os.path.join(wiki_dir, "raw", "sources", "docs")
+        os.makedirs(raw_dir, exist_ok=True)
+        with open(os.path.join(raw_dir, "2026-10-25-ttnn-tensor.md"), "w") as f:
+            f.write(f"---\nurl: {_CAPTURED_URL}\ntitle: \"ttnn.Tensor\"\ncaptured: 2026-10-25\n---\n\n"
+                    "## ttnn.Tensor\n\nDocuments TILE_LAYOUT requiring 32x32 tiles.\n")
+    if with_source_page:
+        sources_dir = os.path.join(wiki_root, "sources")
+        os.makedirs(sources_dir, exist_ok=True)
+        with open(os.path.join(sources_dir, "tenstorrent-2026-tt-metal-repo.md"), "w") as f:
+            f.write(f"---\ntype: source\ntitle: \"tt-metal\"\nurl: {_SOURCE_PAGE_URL}\nsource_kind: repo\n---\n\n"
+                    "# tt-metal\n")
 
 
 class TestExportWikiIntegration(unittest.TestCase):
@@ -483,6 +500,99 @@ class TestExportWikiIntegration(unittest.TestCase):
         _write_wiki_fixture(wiki_dir, with_log=False)
         WIKI.export(task, wiki_dir, select_top_n=5)
         self.assertFalse(os.path.isfile(os.path.join(wiki_dir, "wiki", "log.md")))
+
+
+class TestExportWikiEvidenceResolution(unittest.TestCase):
+    """2026-10-27 review, live agy run: evidence is free text ("ref: note", or no ref at all),
+    but frontmatter sources: only allows a repo-relative raw path, a [[slug]] wikilink, or a URL.
+    Each entry is resolved in order: existing wiki-repo path -> raw capture whose url: matches ->
+    wiki/sources page whose url: matches -> bare URL kept as-is -> unsourced (not in sources: at
+    all, listed under "## Evidence so far" as "- <text> [U]")."""
+
+    def _wiki_dir(self):
+        d = tempfile.mkdtemp(prefix="discoveryrsi-wiki-evidence-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        return d
+
+    def _export_with_evidence(self, evidence, **fixture_kwargs):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        store = RecordStore(task)
+        store.add_node(HypothesisNode(id="h1", claim="a claim about ttnn tile layout", investigation_plan="p",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"},
+                                      evidence=evidence))
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False, **fixture_kwargs)
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        text = open(os.path.join(thesis_dir, os.listdir(thesis_dir)[0])).read()
+        meta, body = parse_frontmatter(text)
+        return meta, body, text
+
+    def test_bare_host_path_resolves_to_captured_raw_file(self):
+        # the exact real-world string from the live run, minus the trailing "…" the model wrote.
+        evidence = ["docs.tenstorrent.com/tt-metal/latest/ttnn/ttnn/tensor.html: Documents "
+                   "ttnn.TILE_LAYOUT requiring 32x32 tiles"]
+        meta, body, text = self._export_with_evidence(evidence, with_raw_capture=True)
+        self.assertEqual(meta["sources"], ["raw/sources/docs/2026-10-25-ttnn-tensor.md"])
+        self.assertIn("raw/sources/docs/2026-10-25-ttnn-tensor.md", body)
+        self.assertIn("Documents ttnn.TILE_LAYOUT requiring 32x32 tiles", body)
+        self.assertNotIn("[U]", body)
+
+    def test_non_repo_path_with_no_matching_capture_is_unsourced(self):
+        # "tt-metal/models/README.md (...)" is not a path that exists in the WIKI repo (it names a
+        # path inside a different, external repo) and matches no raw capture's url: -- unsourced.
+        evidence = ["tt-metal/models/README.md (Performance Matrix, Dec 2025): Demonstrates "
+                   "measured throughput across SKUs"]
+        meta, body, text = self._export_with_evidence(evidence, with_raw_capture=True)
+        self.assertEqual(meta.get("sources"), [])
+        self.assertIn("Demonstrates measured throughput across SKUs", body)
+        self.assertIn("[U]", body)
+        self.assertNotIn("tt-metal/models/README.md", meta.get("sources", []))
+
+    def test_internal_role_reference_is_unsourced_never_in_sources(self):
+        evidence = ["c000r000-lead assignment brief identifying the tile-layout constraint"]
+        meta, body, text = self._export_with_evidence(evidence, with_raw_capture=True)
+        self.assertEqual(meta.get("sources"), [])
+        self.assertIn("c000r000-lead assignment brief identifying the tile-layout constraint [U]", body)
+
+    def test_url_matching_a_wiki_source_page_becomes_a_wikilink(self):
+        evidence = [f"{_SOURCE_PAGE_URL}: the tt-metal repository itself"]
+        meta, body, text = self._export_with_evidence(evidence, with_source_page=True)
+        self.assertEqual(meta["sources"], ["[[tenstorrent-2026-tt-metal-repo]]"])
+        self.assertIn("[[tenstorrent-2026-tt-metal-repo]]", body)
+
+    def test_bare_url_with_no_match_anywhere_is_kept_as_a_url_citation(self):
+        evidence = ["https://example.com/some/paper: an unrelated paper nobody has captured yet"]
+        meta, body, text = self._export_with_evidence(evidence)
+        self.assertEqual(meta["sources"], ["https://example.com/some/paper"])
+        self.assertIn("https://example.com/some/paper", body)
+        self.assertNotIn("[U]", body)
+
+    def test_raw_capture_takes_priority_over_a_matching_source_page(self):
+        # per spec ordering: (2) raw capture match is tried BEFORE (3) a wiki/sources page match.
+        evidence = [f"{_CAPTURED_URL}: tile layout docs"]
+        meta, body, text = self._export_with_evidence(evidence, with_raw_capture=True, with_source_page=True)
+        self.assertEqual(meta["sources"], ["raw/sources/docs/2026-10-25-ttnn-tensor.md"])
+
+    def test_existing_wiki_repo_path_is_kept_as_is(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        wiki_dir = self._wiki_dir()
+        _write_wiki_fixture(wiki_dir, with_working_thesis=False)
+        real_path = os.path.join(wiki_dir, "raw", "sources", "docs", "preexisting.md")
+        os.makedirs(os.path.dirname(real_path), exist_ok=True)
+        with open(real_path, "w") as f:
+            f.write("---\nurl: https://example.com/preexisting\n---\n")
+        store = RecordStore(task)
+        store.add_node(HypothesisNode(id="h1", claim="a claim", investigation_plan="p",
+                                      decision_criteria={"support": "s", "weaken": "w", "unclear": "u"},
+                                      evidence=["raw/sources/docs/preexisting.md: directly cited by repo path"]))
+        WIKI.export(task, wiki_dir, select_top_n=5)
+        thesis_dir = os.path.join(wiki_dir, "wiki", "thesis")
+        text = open(os.path.join(thesis_dir, os.listdir(thesis_dir)[0])).read()
+        meta, _ = parse_frontmatter(text)
+        self.assertEqual(meta["sources"], ["raw/sources/docs/preexisting.md"])
 
 
 if __name__ == "__main__":
