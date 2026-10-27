@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import uuid
 
 
 def cmd_search(args) -> int:
@@ -31,6 +32,16 @@ def cmd_search(args) -> int:
         # simulate a legacy chunk ingested before chunk_size was passed explicitly (whole-document chunk)
         huge = "x" * 5000
         print(json.dumps({"ok": True, "results": [{"text": huge, "dataset": "tenstorrent"}]}))
+        return 0
+    if "REAL_SHAPE_TEST" in q:
+        # the real cognee_runner.py's serialize_hit() output shape after the live-run UUID-
+        # serialization fix (independent review, 2026-10-26): id is a UUID rendered as a plain
+        # string (JSON has no UUID type) plus a numeric score — exercises memory_cognee.
+        # search_chunks()'s parsing of these extra fields end to end, not just the simplified
+        # {"text","dataset"}-only shape the other fake-runner cases emit.
+        hits = [{"text": f"real-shaped hit about: {q}", "dataset": d, "id": str(uuid.uuid4()), "score": 0.87}
+               for d in (args.datasets or "").split(",") if d]
+        print(json.dumps({"ok": True, "results": hits}))
         return 0
     results = [{"text": f"fake chunk about: {q}", "dataset": d} for d in (args.datasets or "").split(",") if d]
     print(json.dumps({"ok": True, "results": results}))

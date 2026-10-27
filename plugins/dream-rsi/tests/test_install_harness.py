@@ -18,6 +18,13 @@ SCRIPTS_DIR = os.path.join(ROOT, "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
+# Hermeticity (self-discovered 2026-10-26, same incident as test_async_eval.py): TestAgyStopHook
+# below drives the real `dreamrsi` CLI via subprocess.run([dreamrsi, "init", ...]), which inherits
+# this process's environment and has no hermeticity of its own otherwise — it depends entirely on
+# run_tests.sh's ambient DREAMRSI_NO_MEMORY=1. Force it here too so this file is hermetic no matter
+# how it's invoked (e.g. directly, without the run_tests.sh wrapper).
+os.environ["DREAMRSI_NO_MEMORY"] = "1"
+
 from dream_rsi.install_harness import Installer, MARK_BEGIN  # noqa: E402
 
 TARGETS = ["codex", "kimi", "kimi-cli", "dsh", "agy"]

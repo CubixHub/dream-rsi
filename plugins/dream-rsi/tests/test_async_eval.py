@@ -12,6 +12,16 @@ PLUGIN = os.path.dirname(HERE)
 DREAMRSI = os.path.join(PLUGIN, "bin", "dreamrsi")
 sys.path.insert(0, os.path.join(PLUGIN, "scripts"))
 
+# Hermeticity (self-discovered 2026-10-26): this file drives the real `dreamrsi` CLI via
+# subprocess.run([DREAMRSI, ...]), which inherits this process's environment by default. Unlike
+# tests that go through _util.init_toy_task (which patches memory off after init), these tests call
+# `dreamrsi init`/`evaluate`/`step` directly and have no hermeticity of their own — they depend
+# entirely on run_tests.sh's ambient DREAMRSI_NO_MEMORY=1. Running this module any other way (e.g.
+# `python3 -m unittest tests.test_async_eval.SomeTest` directly, without the run_tests.sh wrapper)
+# previously wrote real session data into a real Honcho workspace. Force it here too, so this file
+# is hermetic no matter how it's invoked.
+os.environ["DREAMRSI_NO_MEMORY"] = "1"
+
 from dream_rsi.config import Task  # noqa: E402
 from dream_rsi.engines import MockEngine  # noqa: E402
 from dream_rsi.state import RunLock, LockHeld  # noqa: E402

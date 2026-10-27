@@ -142,6 +142,22 @@ class TestSearchChunks(unittest.TestCase):
         self.assertIn("fake chunk about", out[0]["text"])
         self.assertEqual(out[0]["dataset"], "tenstorrent")
 
+    def test_real_cognee_hit_shape_with_uuid_id_parses_end_to_end(self):
+        """Live-run bug (independent review, 2026-10-26): exercises memory_cognee.search_chunks()
+        (and render_cognee_section on top of it) against the REAL cognee_runner.py output shape
+        post-fix — a hit with a UUID rendered as a string id plus a numeric score — not just the
+        simplified {"text","dataset"} shape the other fixture cases use."""
+        _, cfg = _fake_cfg(self.tmp, recall_datasets=["tenstorrent"], enabled=True)
+        out = MC.search_chunks(cfg, "REAL_SHAPE_TEST circular buffers reader kernel")
+        self.assertEqual(len(out), 1)
+        self.assertIn("real-shaped hit about", out[0]["text"])
+        self.assertEqual(out[0]["dataset"], "tenstorrent")
+        self.assertIsInstance(out[0]["id"], str)
+        self.assertEqual(out[0]["score"], 0.87)
+        section = MC.render_cognee_section(cfg, "REAL_SHAPE_TEST circular buffers reader kernel")
+        self.assertIn("Source passages (Cognee)", section)
+        self.assertIn("real-shaped hit about", section)
+
     def test_timeout_fails_open(self):
         _, cfg = _fake_cfg(self.tmp, timeout_sec=0.5)
         warned = []

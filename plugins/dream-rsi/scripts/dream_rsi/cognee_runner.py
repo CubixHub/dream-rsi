@@ -9,10 +9,13 @@ Subcommands (each prints exactly one JSON object to stdout and exits 0 on succes
 failure; stderr carries human-readable progress for the detached log file):
 
   search      --query TEXT --datasets d1,d2 [--top-k N]
-              -> {"ok": true, "results": [{"text": "...", "dataset": "..."}]}
+              -> {"ok": true, "results": [{"text": "...", "dataset": "...", "score": N|str|null,
+                                           "id": "<uuid-as-str>"|null}]}
               Vector-only chunk search (``SearchType.CHUNKS``): no LLM call, fast. Each hit's text
               is capped (``MAX_HIT_CHARS``) so one oversized legacy chunk can never blow the prompt
-              budget — see the chunk_size note below.
+              budget — see the chunk_size note below. Every field is produced by ``serialize_hit``,
+              which converts anything non-JSON-native (uuid.UUID, datetime, ...) to ``str`` — the
+              raw cognee payload is never dumped directly (see ``_json_default``'s docstring).
 
   add-cognify --dataset DS --lock-file PATH [--llm auto|primary|local] [--chunk-size N] FILE [FILE ...]
               Adds the given files to dataset DS and builds the graph (``cognee.add`` +
@@ -43,6 +46,41 @@ DEFAULT_ENV_FILE = HOME / ".config/memory-stack/cognee.env"
 LOCKED_MARKERS = ("Resource temporarily unavailable", "Could not set lock on file", "database is locked")
 DEFAULT_CHUNK_SIZE = 800     # tokens; fits nomic-embed-text, keeps passages citable
 MAX_HIT_CHARS = 1500         # per-hit cap so one oversized (legacy) chunk can't blow the prompt budget
+
+
+def _json_default(obj):
+    """``json.dumps(..., default=_json_default)`` fallback: live-run bug (2026-10-26) — a raw chunk
+    payload from ``cognee.search`` can carry a ``uuid.UUID`` (e.g. ``id``/``document_id``), a
+    ``datetime``, or a ``Path``, none of which ``json`` serializes natively, and the un-fixed code
+    dumped the raw payload with no ``default=`` at all, crashing with ``TypeError: Object of type
+    UUID is not JSON serializable`` on every real search. ``json`` only ever calls this for a value
+    it cannot already serialize, so unconditionally stringifying is the correct, total fallback —
+    ``serialize_hit`` below extracts the known-safe fields explicitly so this should rarely fire."""
+    return str(obj)
+
+
+def serialize_hit(item, dataset_name=None) -> dict:
+    """A raw cognee CHUNKS search result item -> a small, always-JSON-safe hit dict. Extracts only
+    the fields the memory layer actually uses (``text``, ``dataset``, ``score``, ``id``), converting
+    anything exotic (UUID, datetime, nested dicts/objects) to ``str`` explicitly rather than relying
+    solely on a blanket ``default=`` at dump time. Pure function, no cognee import — unit-testable
+    directly with a synthetic payload."""
+    if isinstance(item, dict):
+        text = item.get("text")
+        if not text:
+            # no "text" field on this payload shape (e.g. a non-chunk result): fall back to a
+            # bounded, always-safe rendering of whatever fields ARE present.
+            text = json.dumps(item, default=_json_default)
+        score = item.get("score")
+        hit_id = item.get("id") or item.get("document_id") or item.get("chunk_id")
+    else:
+        text, score, hit_id = item, None, None
+    return {
+        "text": str(text)[:MAX_HIT_CHARS],
+        "dataset": str(dataset_name) if dataset_name is not None else None,
+        "score": float(score) if isinstance(score, (int, float)) else (str(score) if score is not None else None),
+        "id": str(hit_id) if hit_id is not None else None,
+    }
 
 
 def _refuse(dataset: str) -> str | None:
@@ -102,21 +140,36 @@ def _is_locked_error(exc: Exception) -> bool:
     return any(m in s for m in LOCKED_MARKERS)
 
 
+def extract_items(r):
+    """One raw ``cognee.search`` SearchResult (CHUNKS mode) -> ``(items, dataset_name)``. Live-run
+    finding (2026-10-26, same incident as the UUID-serialization crash): on this cognee version
+    each SearchResult comes back as a plain dict (``{"dataset_id", "dataset_name", "search_result":
+    [...]}``), not an object with attributes — ``getattr(a_dict, "search_result", default)``
+    silently returns ``default`` for a plain dict (dicts don't expose keys as attributes), so the
+    pre-fix code fell through to treating the WHOLE wrapper as the one "item", found no "text" key
+    on it, and ``serialize_hit``'s fallback dumped (and truncated) the entire wrapper as `text` —
+    the crash masked this: once UUID serialization stopped raising, recall started "working" again
+    but returned garbled JSON instead of real chunk text. Handles both a dict and an attribute-based
+    result object; pure function, no cognee import — unit-testable directly."""
+    if isinstance(r, dict):
+        sr = r.get("search_result", r)
+        dataset_name = r.get("dataset_name")
+    else:
+        sr = getattr(r, "search_result", r)
+        dataset_name = getattr(r, "dataset_name", None)
+    items = sr if isinstance(sr, list) else [sr]
+    return items, dataset_name
+
+
 async def _search(query: str, datasets: list[str], top_k: int) -> dict:
     import cognee
     from cognee.modules.search.types import SearchType
     results = await cognee.search(query, query_type=SearchType.CHUNKS, datasets=datasets or None, top_k=top_k)
     out = []
     for r in results or []:
-        sr = getattr(r, "search_result", r)
-        dataset_name = getattr(r, "dataset_name", None)
-        items = sr if isinstance(sr, list) else [sr]
+        items, dataset_name = extract_items(r)
         for item in items:
-            if isinstance(item, dict):
-                text = item.get("text") or json.dumps(item)[:MAX_HIT_CHARS]
-            else:
-                text = str(item)
-            out.append({"text": str(text)[:MAX_HIT_CHARS], "dataset": dataset_name})
+            out.append(serialize_hit(item, dataset_name))
     return {"ok": True, "results": out}
 
 
@@ -139,7 +192,7 @@ def cmd_search(args) -> int:
         result = asyncio.run(_search(args.query, datasets, args.top_k))
     except Exception as e:  # noqa: BLE001
         result = {"ok": False, "error": f"{type(e).__name__}: {e}", "locked": _is_locked_error(e)}
-    print(json.dumps(result))
+    print(json.dumps(result, default=_json_default))
     return 0 if result.get("ok") else 1
 
 
@@ -158,7 +211,7 @@ def cmd_add_cognify(args) -> int:
             os.unlink(args.lock_file)
         except OSError:
             pass
-    print(json.dumps(result))
+    print(json.dumps(result, default=_json_default))
     return 0 if result.get("ok") else 1
 
 
