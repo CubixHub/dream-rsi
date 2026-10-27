@@ -231,6 +231,19 @@ reachable/available). `DREAMRSI_NO_MEMORY=1` hard-disables everything regardless
 test suites, which never talk to a real Honcho/LLM Wiki/Cognee instance — Cognee tests point
 `memory.cognee.venv_py`/`runner_script` at a local fake script instead of the real venv).
 
+## DiscoveryRSI: research-hypothesis loop (1.6.0)
+
+A second loop type for open-ended research questions, adapted from DiscoveryRSI (arXiv:2610.23839). Roles (lead, generation, evolution, blinded critique, progress, compiler, harness editor) develop a DAG of versioned hypotheses: claim, investigation plan, decision criteria, alternatives. Credit goes to the contributions that produced the hypotheses blinded critique prefers. Role prompts improve through harness replay, accepted only by held-out development evaluation.
+
+```bash
+discoveryrsi init                      # writes .discovery-rsi/ (edit question.md)
+discoveryrsi run --engine headless --worker agy        # or "claude,agy" for a mixed pool
+discoveryrsi report                    # hypotheses, credit ledger, per-harness table
+discoveryrsi export-wiki --wiki /path/to/llm-wiki-project
+```
+
+In Claude Code use `/dream-rsi:discover-run`. It shares the Dream-RSI memory layer (Honcho, LLM Wiki, Cognee) and `DREAMRSI_NO_MEMORY`. Design, the paper mapping and what is not implemented (parametric training, the DFM-Bench path / run levels) are in [docs/DISCOVERY-RSI.md](docs/DISCOVERY-RSI.md). Apache-2.0 attribution for the adapted role prompts is in `plugins/dream-rsi/third_party/discovery-rsi/`.
+
 ## Troubleshooting
 
 - **Codex: "MCP tool call requires approval, but approval policy is never"** — the installer sets
