@@ -56,7 +56,15 @@ def _identifier_patterns(task=None) -> list[str]:
         for role_cfg in (task.data.get("roles") or {}).values():
             if isinstance(role_cfg, dict) and role_cfg.get("model"):
                 terms.add(str(role_cfg["model"]))
-    exact = [re.escape(t) for t in terms if t]
+    # \b...\b (2026-10-26 re-review): without word boundaries, an exact term like "agy" or "dsh"
+    # matched mid-word ("agyria" -> "[model]ria", "dsharp" -> "[model]arp"), corrupting ordinary
+    # scientific vocabulary that merely contains a harness name as a substring. Residual, accepted
+    # trade-off (documented in docs/DISCOVERY-RSI.md): a standalone proper noun that equals a
+    # harness/model name verbatim -- "Claude Monet", "Claude Shannon", "Codex Alimentarius" -- is
+    # still scrubbed, since \b only requires a word boundary, not disambiguating context. Leaking
+    # which harness/model authored a hypothesis into a blinded Critique prompt is worse than an
+    # occasional redacted surname.
+    exact = [rf"\b{re.escape(t)}\b" for t in terms if t]
     return exact + list(_MODEL_FAMILY_PATTERNS)
 
 

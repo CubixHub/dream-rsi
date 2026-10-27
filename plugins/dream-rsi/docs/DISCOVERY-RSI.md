@@ -44,7 +44,15 @@ One cycle (`.discovery-rsi/state.json`'s `cycle`), phases:
    Generation/Evolution each write one hypothesis (`records.add_node` + a `proposal` Contribution,
    plus a `coordination_decision` Contribution crediting Lead); Critique pairs are drawn from
    every hypothesis recorded so far in the cycle (not just this round) and rendered **blind**
-   (`roles.blind_hypothesis` strips `history_id`/`harness`/`model`/`round`/`cycle`/`parents`);
+   (`roles.blind_hypothesis` strips `history_id`/`harness`/`model`/`round`/`cycle`/`parents`, then
+   scrubs known CLI-harness/model-family identifiers out of the remaining claim/plan/evidence/
+   alternatives *text* to `[model]`, word-boundary matched so "agyria"/"dsharp" are never
+   corrupted -- a task's own configured `agent.worker_models`/`roles.*.model` values are included
+   when `blind_hypothesis` is given the task, not just the shipped defaults. Documented residual:
+   a standalone proper noun that happens to equal a harness/model name verbatim -- "Claude Monet",
+   "Claude Shannon", "Codex Alimentarius" -- is still scrubbed; this is an accepted trade-off
+   (2026-10-26 review), since leaking which harness/model authored a hypothesis into a blinded
+   Critique prompt is worse than an occasional redacted surname);
    Progress runs only on revisions (nodes with parents).
 2. **compile** — `Select(G_k)` (heuristic: mean rubric score from pairwise critiques so far,
    PAPER-GAP: the paper does not specify this selection function separately from the later credit

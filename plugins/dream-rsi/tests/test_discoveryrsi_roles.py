@@ -86,6 +86,34 @@ class TestContentLevelBlinding(unittest.TestCase):
         blind = R.blind_hypothesis(node.to_dict())
         self.assertEqual(blind["claim"], "Does caching improve throughput by at least 15% under load?")
 
+    def test_word_boundaries_prevent_mid_word_corruption(self):
+        # 2026-10-26 re-review: an unbounded exact-match pattern turned ordinary vocabulary that
+        # merely CONTAINS a harness name into mangled text -- "agyria" (a real medical term) must
+        # stay "agyria", not "[model]ria".
+        cases = {
+            "agyria is a brain malformation affecting cortical folding": "agyria",
+            "the dsharp key signature appears in the score": "dsharp",
+            "codexes were common in late antiquity": "codexes",      # plural: \b still bounds "codex" at the 's'
+            "a kimiyaki-style glaze was used on the ceramic": "kimiyaki",  # "kimi" embedded mid-word
+        }
+        for claim, untouched_word in cases.items():
+            blind = R.blind_hypothesis(self._node(claim).to_dict())
+            self.assertIn(untouched_word, blind["claim"], f"{untouched_word!r} was corrupted: {blind['claim']!r}")
+            self.assertNotIn("[model]", blind["claim"], f"false-positive scrub in {blind['claim']!r}")
+
+    def test_documented_proper_noun_residual_is_still_scrubbed(self):
+        # Accepted trade-off (2026-10-26 re-review), documented in docs/DISCOVERY-RSI.md: a
+        # standalone proper noun equal to a harness/model name is still scrubbed -- pinned here so
+        # a future change to this trade-off is a deliberate, reviewed decision, not a regression.
+        for claim, surviving_fragment in (
+            ("Claude Monet painted water lilies in his garden at Giverny", "Monet painted water lilies"),
+            ("Claude Shannon founded information theory", "Shannon founded information theory"),
+            ("Codex Alimentarius sets international food standards", "Alimentarius sets international food standards"),
+        ):
+            blind = R.blind_hypothesis(self._node(claim).to_dict())
+            self.assertIn("[model]", blind["claim"])
+            self.assertIn(surviving_fragment, blind["claim"])
+
     def test_dynamic_scrub_covers_the_task_s_own_configured_models(self):
         root = tempfile.mkdtemp(prefix="discoveryrsi-blind-")
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
