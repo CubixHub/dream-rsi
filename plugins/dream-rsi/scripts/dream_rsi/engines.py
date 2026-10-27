@@ -106,7 +106,9 @@ class HeadlessEngine:
     def _run(self, harness: str, prompt_file: str, node_dir: str, model: str | None) -> dict:
         r = run_worker(harness, prompt_file, project_dir=self.task.project_dir, node_dir=node_dir,
                        model=model, max_turns=self.max_turns, timeout=self.timeout,
-                       command_template=self.template, extra_args=self.extra)
+                       command_template=self.template, extra_args=self.extra,
+                       env=self.agent_cfg.get("worker_env"),
+                       honcho_hooks=bool(self.agent_cfg.get("worker_honcho_hooks", False)))
         r["model_requested"] = model
         return r
 

@@ -81,6 +81,15 @@
   CHUNKS search returned one 126K-char hit. `cognee_runner.py add-cognify` now passes `chunk_size`
   explicitly (new `memory.cognee.chunk_size`, default 800 tokens); `search_chunks()` also caps any
   oversized hit (1500 chars) as a second line of defense. 294 main tests total.
+- Fix (found from a leftover session in a real Honcho workspace): a headless worker subprocess
+  (`claude -p`, `agy -p`, ...) inherited this process's environment, including the **Honcho Claude
+  Code plugin's** own ambient hooks + `HONCHO_WORKSPACE`/`HONCHO_WORKSPACE_ID` — distinct from
+  Dream-RSI's own memory layer above — so the plugin recorded the worker's raw discovery/developer
+  prompt as a message from the user's own Honcho peer on every Claude-worker run. `workers.
+  run_worker` now sets `HONCHO_ENABLED=false` in every worker's child env by default (harmless where
+  the plugin isn't installed); opt back in per task with `agent.worker_honcho_hooks: true`, or
+  override individual env vars with `agent.worker_env` (merged last, always wins over both the
+  default and the opt-out). 327 main tests total.
 
 ## 1.4.0 — 2026-09-21 (Antigravity CLI; Jev variant 0.3.1)
 - **Antigravity CLI (`agy`)** support: `dreamrsi-install-harness agy` builds the plugin directory

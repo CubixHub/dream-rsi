@@ -186,13 +186,31 @@ def resolve_model(agent_cfg: dict, harness: str, role: str, override: str | None
 
 def run_worker(worker: str, prompt_file: str, *, project_dir: str, node_dir: str, model: str | None,
                max_turns: int, timeout: float, command_template: str | None = None,
-               extra_args: list[str] | None = None, env: dict | None = None) -> dict:
+               extra_args: list[str] | None = None, env: dict | None = None,
+               honcho_hooks: bool = False) -> dict:
     with open(prompt_file, "r", encoding="utf-8") as f:
         prompt = f.read()
     cmd, kw = build_command(worker, prompt, project_dir=project_dir, node_dir=node_dir, model=model,
                             max_turns=max_turns, prompt_file=prompt_file, command_template=command_template,
                             extra_args=extra_args)
-    run_env = {**os.environ, **(env or {}), "DREAMRSI_WORKER": worker, "DREAMRSI_NODE_DIR": node_dir}
+    run_env = {**os.environ}
+    if not honcho_hooks:
+        # Live-run finding (independent review, 2026-10-26): a headless worker subprocess (claude
+        # -p, agy -p, ...) inherits this process's environment, including the Honcho Claude Code
+        # plugin's own hooks + ambient HONCHO_WORKSPACE_ID — for a Claude worker that means the
+        # plugin records the worker's raw discovery/developer PROMPT as a message from the user's
+        # own Honcho peer on every run, polluting the user's personal Honcho model with machine-
+        # generated prompts (caught from a leftover session in a real workspace). dream-rsi's own
+        # memory layer (memory_record.py) already records structured attempts/lessons; worker-level
+        # capture is redundant. HONCHO_ENABLED=false is honored by the plugin (documented in its
+        # own README: `process.env.HONCHO_ENABLED === "false"` disables it) and is a harmless no-op
+        # for any harness that doesn't have the plugin wired in at all. Opt back in with task.json
+        # `agent.worker_honcho_hooks: true`; `agent.worker_env` (passed as ``env`` here) is merged
+        # last and always wins, so it can override even this if set explicitly.
+        run_env["HONCHO_ENABLED"] = "false"
+    run_env.update(env or {})
+    run_env["DREAMRSI_WORKER"] = worker
+    run_env["DREAMRSI_NODE_DIR"] = node_dir
     try:
         proc = subprocess.run(cmd, cwd=project_dir, capture_output=True, text=True, timeout=timeout,
                               env=run_env, **kw)

@@ -184,6 +184,59 @@ class TestRunWorkerCustom(unittest.TestCase):
         self.assertEqual(result.get("error"), "timeout")
 
 
+class TestRunWorkerHonchoHooksEnv(unittest.TestCase):
+    """Live-bug fix (2026-10-26): a headless worker subprocess inherits this process's environment,
+    including the Honcho Claude Code plugin's own ambient hooks + HONCHO_WORKSPACE; left alone, the
+    plugin records the worker's raw prompt as a message from the user's own Honcho peer. run_worker
+    must default every worker's child env to HONCHO_ENABLED=false, overridable per the precedence the
+    docstring promises: honcho_hooks=True suppresses it, and an explicit env=... always wins over
+    both. Exercised end to end via the real `custom` worker (no mocking of subprocess.run) dumping
+    its actual os.environ to a receipt file, so what's asserted is exactly what the child saw."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="dreamrsi-workers-honcho-env-")
+        self.project_dir = os.path.join(self.tmp, "project")
+        self.node_dir = os.path.join(self.project_dir, "node")
+        os.makedirs(self.node_dir)
+        self.prompt_file = os.path.join(self.node_dir, "PROMPT.md")
+        with open(self.prompt_file, "w", encoding="utf-8") as f:
+            f.write("do the thing")
+        self.receipt = os.path.join(self.tmp, "env_receipt.txt")
+        self.template = (
+            "python3 -c \"import os; open('" + self.receipt + "', 'w')"
+            ".write(os.environ.get('HONCHO_ENABLED', '<unset>'))\""
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, **kw):
+        result = run_worker("custom", self.prompt_file, project_dir=self.project_dir, node_dir=self.node_dir,
+                             model=None, max_turns=1, timeout=15, command_template=self.template, **kw)
+        self.assertEqual(result.get("returncode"), 0, result)
+        with open(self.receipt, encoding="utf-8") as f:
+            return f.read().strip()
+
+    def test_default_sets_honcho_disabled(self):
+        self.assertEqual(self._run(), "false")
+
+    def test_opt_out_via_honcho_hooks_flag_leaves_ambient_value(self):
+        with mock.patch.dict(os.environ, {"HONCHO_ENABLED": "ambient-value"}):
+            self.assertEqual(self._run(honcho_hooks=True), "ambient-value")
+
+    def test_opt_out_via_honcho_hooks_flag_no_ambient_value(self):
+        env = dict(os.environ)
+        env.pop("HONCHO_ENABLED", None)
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self._run(honcho_hooks=True), "<unset>")
+
+    def test_explicit_worker_env_wins_over_default(self):
+        self.assertEqual(self._run(env={"HONCHO_ENABLED": "true"}), "true")
+
+    def test_explicit_worker_env_wins_even_with_honcho_hooks_true(self):
+        self.assertEqual(self._run(honcho_hooks=True, env={"HONCHO_ENABLED": "true"}), "true")
+
+
 if __name__ == "__main__":
     unittest.main()
 

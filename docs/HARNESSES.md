@@ -72,6 +72,18 @@ Two operating modes per harness:
 The worker's cwd is the **project dir** (not the attempt dir) so per-directory memory hooks
 (Honcho sessions) do not fork one session per attempt.
 
+**Child env isolation from the Honcho Claude Code plugin (1.5.0).** Every worker subprocess
+inherits this process's environment, including — for a `claude` worker — the separately-installed
+Honcho Claude Code **plugin**'s own ambient hooks and `HONCHO_WORKSPACE`/`HONCHO_WORKSPACE_ID`. Left
+alone, that plugin records the worker's raw discovery/developer prompt as a message from the user's
+own Honcho peer on every run (found from a leftover session in a real workspace); Dream-RSI's own
+memory layer (`memory.py`/`memory_record.py`, above) already records structured attempts and
+lessons, so that capture is redundant and polluting. `workers.run_worker` therefore sets
+`HONCHO_ENABLED=false` in the child env by default for every harness (a no-op where the plugin
+isn't installed). Opt back in with task.json `agent.worker_honcho_hooks: true`, or set
+`agent.worker_env` (a dict merged into the child env last, so it always wins over both the default
+and the opt-out) for finer control.
+
 ## MCP server (`scripts/dream_rsi/mcp_server.py`, `bin/dreamrsi-mcp`)
 
 Stdio JSON-RPC (MCP 2025-03-26 subset: `initialize`, `ping`, `tools/list`, `tools/call`). Tools:

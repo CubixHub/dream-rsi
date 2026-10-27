@@ -43,7 +43,15 @@ DEFAULTS = {
               # mixed worker pool (1.5.0, workers.py): "worker" may also be a list (["claude","agy"]) or
               # a weighted map ({"claude":2,"agy":1}) — single-string form keeps working unchanged.
               # developer_worker: single harness for dreaming; default = first pool entry.
-              "developer_worker": None, "default_worker": None, "worker_models": {}},
+              "developer_worker": None, "default_worker": None, "worker_models": {},
+              # worker_env/worker_honcho_hooks (1.5.0, workers.run_worker): by default every worker
+              # subprocess gets HONCHO_ENABLED=false in its child env, so the Honcho Claude Code
+              # plugin's own ambient hooks never capture a headless worker's raw prompt as a message
+              # from the user's own Honcho peer (dream-rsi's own memory layer already records
+              # structured attempts/lessons; that capture would be redundant and polluting). Set
+              # worker_honcho_hooks: true to opt back in, or set worker_env explicitly (merged last,
+              # always wins, e.g. {"HONCHO_ENABLED": "true"}) for finer control.
+              "worker_env": {}, "worker_honcho_hooks": False},
     "memory": {
         "honcho": {
             "enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None,
