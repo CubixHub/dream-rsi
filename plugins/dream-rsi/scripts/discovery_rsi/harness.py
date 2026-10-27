@@ -20,7 +20,14 @@ and looks for the paper's four named failure modes using the signals we actually
 Proposing a fix (:func:`propose`) *is* an agent call (role ``harness_editor``); the CLI only
 renders its prompt and, once the agent's structured output exists, applies the patches
 (:func:`apply_patches`) to produce a new versioned prompt set -- never editing the incumbent in
-place (paper: "the incumbent remains eligible").
+place (paper: "the incumbent remains eligible"). ``replace_section`` patches match a role's
+heading as a *whole line* (``^## <section>$``), not a substring -- ``role_critique.md``'s
+``## Hypothesis A``/``## Hypothesis B`` headings would otherwise both match a patch targeting
+"Hypothesis" and destroy one of them (2026-10-26 review, Blocker 2). ``apply_patches`` also runs a
+template-integrity guard after patching: every ``$placeholder`` the role's incumbent template
+references must still be present in the patched text, else the whole candidate is rejected
+(deleted, never created as a harness version) before it ever reaches dev-eval, with the reason
+recorded in ``harness/lineage.json``.
 
 Acceptance (:func:`accept`) runs a **matched development evaluation**: the given ``run_research``
 callback (injected, not imported, to avoid a cycle with ``state.py``) is invoked once for the
@@ -34,6 +41,7 @@ acceptance ... The incumbent remains eligible.").
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 
@@ -145,8 +153,35 @@ def render_editor_prompt(task, diagnosis: Diagnosis, output_file: str, warn=None
     })
 
 
-def apply_patches(task, patches_doc: dict) -> int:
-    """Create the next harness version from the incumbent + the harness_editor's patches."""
+_PLACEHOLDER_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _placeholders(text: str) -> set[str]:
+    """``string.Template``-style ``$name`` tokens referenced in a role prompt."""
+    return set(_PLACEHOLDER_RE.findall(text))
+
+
+def _replace_section(text: str, section: str, new_text: str) -> str:
+    """Replace the body of a ``## <section>`` heading matched as a *whole line*
+    (``^## <section>[ \\t]*$``), up to the next ``^## `` heading or end of file -- never a
+    substring match, so a patch targeting "Hypothesis" cannot touch "## Hypothesis A" / "##
+    Hypothesis B" (2026-10-26 review, Blocker 2). Falls back to appending when the heading isn't
+    found as a whole line (including when it only exists as a longer heading's prefix)."""
+    heading_re = re.compile(rf"^## {re.escape(section)}[ \t]*$", re.M)
+    m = heading_re.search(text)
+    if not m:
+        return text.rstrip() + "\n\n" + new_text + "\n"
+    after_heading = text[m.end():]
+    next_heading = re.search(r"^## ", after_heading, re.M)
+    remainder = after_heading[next_heading.start():] if next_heading else ""
+    return text[:m.end()] + "\n" + new_text + "\n" + remainder
+
+
+def apply_patches(task, patches_doc: dict) -> int | None:
+    """Create the next harness version from the incumbent + the harness_editor's patches. Returns
+    the new version number, or ``None`` if the template-integrity guard rejected the candidate
+    (deleted before ever being created; the rejection and its reason are still recorded in
+    ``harness/lineage.json`` so the attempt is auditable)."""
     ensure_v0_recorded(task)
     base_v = current_version(task)
     next_v = base_v + 1
@@ -154,6 +189,12 @@ def apply_patches(task, patches_doc: dict) -> int:
     dst = harness_dir(task, next_v)
     if os.path.isdir(dst):
         raise HarnessError(f"harness v{next_v:03d} already exists")
+    required_by_role: dict[str, set] = {}
+    for role in R.ROLES:
+        p = os.path.join(src, f"role_{role}.md")
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                required_by_role[role] = _placeholders(f.read())
     shutil.copytree(src, dst)
     for patch in patches_doc.get("patches", []):
         role = patch.get("role")
@@ -169,19 +210,29 @@ def apply_patches(task, patches_doc: dict) -> int:
         if mode == "append":
             text = text.rstrip() + "\n\n" + new_text + "\n"
         elif mode == "replace_section":
-            section = patch.get("section", "")
-            marker = f"## {section}"
-            if marker in text:
-                head, _, tail = text.partition(marker)
-                # replace up to the next "## " heading or end of file
-                rest = tail.split("\n## ", 1)
-                remainder = ("\n## " + rest[1]) if len(rest) > 1 else ""
-                text = head + marker + "\n" + new_text + "\n" + remainder
-            else:
-                text = text.rstrip() + "\n\n" + new_text + "\n"
+            text = _replace_section(text, patch.get("section", ""), new_text)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
+
+    violations = []
+    for role, required in required_by_role.items():
+        path = os.path.join(dst, f"role_{role}.md")
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8") as f:
+            missing = required - _placeholders(f.read())
+        if missing:
+            violations.append(f"role_{role}.md missing placeholder(s): {sorted(missing)}")
+
     lineage = read_json(task.path("harness", "lineage.json")) or {}
+    if violations:
+        shutil.rmtree(dst, ignore_errors=True)
+        lineage[f"v{next_v:03d}"] = {"parent": f"v{base_v:03d}", "created_at": now_iso(),
+                                      "rationale": patches_doc.get("rationale", ""),
+                                      "rejected": True, "reason": "template-integrity guard: " + "; ".join(violations)}
+        atomic_write_json(task.path("harness", "lineage.json"), lineage)
+        return None
+
     lineage[f"v{next_v:03d}"] = {"parent": f"v{base_v:03d}", "created_at": now_iso(),
                                   "rationale": patches_doc.get("rationale", "")}
     atomic_write_json(task.path("harness", "lineage.json"), lineage)

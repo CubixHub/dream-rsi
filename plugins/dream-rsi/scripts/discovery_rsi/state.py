@@ -363,7 +363,7 @@ def _step_research(task: Task, st: State, store: RecordStore, log, dry: bool, fo
                 recall = M.render_recall_section(task, "critique", M.build_recall_query(task, question), warn,
                                                  harness=c["harness"])
                 text = R.render("critique", {"rubric": R.render_rubric(),
-                                              "hypothesis_a": _fmt_blind(node_a), "hypothesis_b": _fmt_blind(node_b),
+                                              "hypothesis_a": _fmt_blind(node_a, task), "hypothesis_b": _fmt_blind(node_b, task),
                                               "memory_recall": recall, "output_file": c["output_file"]},
                                  prompts_dir=prompts_dir)
                 os.makedirs(rdir, exist_ok=True)
@@ -482,8 +482,8 @@ def _node_detail(store: RecordStore, node_id: str) -> str:
             f"evidence: {n.evidence}")
 
 
-def _fmt_blind(node) -> str:
-    b = R.blind_hypothesis(node.to_dict())
+def _fmt_blind(node, task=None) -> str:
+    b = R.blind_hypothesis(node.to_dict(), task=task)
     dc = b.get("decision_criteria") or {}
     return (f"claim: {b.get('claim', '')}\ninvestigation_plan: {b.get('investigation_plan', '')}\n"
             f"decision_criteria: support={dc.get('support', '')}; weaken={dc.get('weaken', '')}; "
@@ -620,6 +620,12 @@ def _step_replay(task: Task, st: State, store: RecordStore, log, dry: bool):
             st.set(phase="rediscover", substep="")
             return None
         candidate_v = H.apply_patches(task, patches_doc)
+        if candidate_v is None:
+            # template-integrity guard rejected the candidate (missing a required $placeholder);
+            # already recorded in harness/lineage.json by apply_patches -- nothing to dev-eval.
+            log("harness_candidate_rejected", cycle=cycle, reason="template_integrity_guard")
+            st.set(phase="rediscover", substep="")
+            return None
         atomic_write_json(os.path.join(hdir, "candidate.json"), {"version": candidate_v})
         log("harness_candidate_proposed", cycle=cycle, version=candidate_v)
         st.set(substep="accept")

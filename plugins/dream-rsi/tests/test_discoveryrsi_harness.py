@@ -84,6 +84,61 @@ class TestApplyPatches(unittest.TestCase):
         lineage = json.load(open(task.path("harness", "lineage.json")))
         self.assertEqual(lineage["v001"]["parent"], "v000")
 
+    def test_replace_section_matches_whole_line_not_substring(self):
+        # 2026-10-26 review, Blocker 2: role_critique.md has "## Hypothesis A" and
+        # "## Hypothesis B"; a patch targeting "Hypothesis" must not match either (substring) --
+        # it has no exact "## Hypothesis" heading, so it must fall back to appending, not destroy
+        # "## Hypothesis A"'s body.
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        H.ensure_v0_recorded(task)
+        with open(os.path.join(H.incumbent_prompts_dir(), "role_critique.md")) as f:
+            incumbent_text = f.read()
+        self.assertIn("## Hypothesis A", incumbent_text)
+        self.assertIn("$hypothesis_a", incumbent_text)
+        v1 = H.apply_patches(task, {
+            "patches": [{"role": "critique", "mode": "replace_section", "section": "Hypothesis",
+                        "text": "INJECTED TEXT"}],
+            "rationale": "test"})
+        self.assertIsNotNone(v1, "a non-destructive patch must not be rejected")
+        with open(os.path.join(H.harness_dir(task, v1), "role_critique.md")) as f:
+            patched = f.read()
+        self.assertIn("## Hypothesis A", patched)
+        self.assertIn("$hypothesis_a", patched)
+        self.assertIn("## Hypothesis B", patched)
+        self.assertIn("$hypothesis_b", patched)
+        self.assertIn("INJECTED TEXT", patched)   # the patch still landed (as an append)
+
+    def test_replace_section_exact_heading_match_replaces_only_that_section(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        H.ensure_v0_recorded(task)
+        v1 = H.apply_patches(task, {
+            "patches": [{"role": "progress", "mode": "replace_section", "section": "Predecessor(s)",
+                        "text": "REPLACED PREDECESSOR TEXT\n$parents_detail"}],
+            "rationale": "test"})
+        self.assertIsNotNone(v1, "replacement text that keeps the required placeholder must be accepted")
+        with open(os.path.join(H.harness_dir(task, v1), "role_progress.md")) as f:
+            patched = f.read()
+        self.assertIn("REPLACED PREDECESSOR TEXT", patched)
+        self.assertIn("$parents_detail", patched)   # the placeholder under that heading survives
+        self.assertIn("$revision_detail", patched)  # a later section's placeholder is untouched
+        self.assertIn("## Revision under assessment", patched)  # the next heading itself is untouched
+
+    def test_patch_that_deletes_a_required_placeholder_is_rejected(self):
+        task, root = _make_task()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        H.ensure_v0_recorded(task)
+        v1 = H.apply_patches(task, {
+            "patches": [{"role": "critique", "mode": "replace_section", "section": "Hypothesis A",
+                        "text": "no placeholder here at all"}],
+            "rationale": "test"})
+        self.assertIsNone(v1, "a patch that drops $hypothesis_a must be rejected, not accepted")
+        self.assertFalse(os.path.isdir(H.harness_dir(task, 1)), "a rejected candidate must not be created on disk")
+        lineage = json.load(open(task.path("harness", "lineage.json")))
+        self.assertTrue(lineage["v001"]["rejected"])
+        self.assertIn("hypothesis_a", lineage["v001"]["reason"])
+
 
 class TestAcceptance(unittest.TestCase):
     def setUp(self):
