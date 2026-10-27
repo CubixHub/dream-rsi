@@ -16,6 +16,7 @@ wiki project path.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 
@@ -30,22 +31,37 @@ def _slug(text: str) -> str:
     return s[:60] or "hypothesis"
 
 
+def _scalar(text) -> str:
+    """Collapse all whitespace (including embedded newlines -- the injection vector: a claim like
+    ``"Throughput improves\\nstatus: active"`` would otherwise land as a second, overriding
+    frontmatter line) and swap any ``"`` for ``'`` so the value is safe to wrap in double quotes.
+    Matches the target wiki's parser (``wikilib.py``'s ``parse_frontmatter``/``_strip_comment``):
+    a value starting with a quote is taken up to the next SAME quote char, so no inner ``"`` can
+    close it early, and quoted values bypass the `` #`` comment-stripping a bare ``" #42"`` would
+    otherwise trigger."""
+    return " ".join(str(text).split()).replace('"', "'")
+
+
+def _q(text) -> str:
+    return f'"{_scalar(text)}"'
+
+
 def _yaml_list(items: list[str]) -> str:
     if not items:
         return "[]"
-    quoted = ", ".join('"' + str(i).replace('"', "'") + '"' for i in items)
-    return f"[{quoted}]"
+    return f"[{', '.join(_q(i) for i in items)}]"
 
 
 def _page(node, parents_slugs: list[str], today: str) -> str:
     dc = node.decision_criteria or {}
     criteria = [f"support: {dc.get('support', '')}", f"weaken: {dc.get('weaken', '')}", f"unclear: {dc.get('unclear', '')}"]
-    title = (node.claim[:70] + ("..." if len(node.claim) > 70 else "")) or node.id
+    claim_flat = _scalar(node.claim)
+    title = (claim_flat[:70] + ("..." if len(claim_flat) > 70 else "")) or node.id
     sources = node.evidence or []
     fm = [
         "---",
         "type: thesis",
-        f"title: {title}",
+        f"title: {_q(title)}",
         "tags: " + _yaml_list(["discoveryrsi"]),
         "related: " + _yaml_list([]),
         "sources: " + _yaml_list(sources),
@@ -54,7 +70,7 @@ def _page(node, parents_slugs: list[str], today: str) -> str:
         "status: draft",
         "confidence: low",
         "evidence: inferred",
-        f"hypothesis: {node.claim}",
+        f"hypothesis: {_q(node.claim)}",
         "decision_criteria: " + _yaml_list(criteria),
         "alternatives: " + _yaml_list(node.alternative_explanations or []),
         "parents: " + _yaml_list([f"[[{s}]]" for s in parents_slugs]),
@@ -105,14 +121,36 @@ def _page(node, parents_slugs: list[str], today: str) -> str:
     return "\n".join(fm + body)
 
 
-def export(task, wiki_path: str, select_top_n: int = 10) -> int:
+def _unique_slugs(nodes: dict) -> dict[str, str]:
+    """One slug per node, unique across the WHOLE store (not just the selected subset), so a
+    parent's wikilink always resolves to the same filename the parent's own export used, and an
+    evolve parent/child pair sharing a 60-char claim prefix never collides. Deterministic
+    (sorted by creation order) so repeated exports of an unchanged store keep the same slugs."""
+    slugs: dict[str, str] = {}
+    used: set[str] = set()
+    for nid in sorted(nodes.keys(), key=lambda i: nodes[i].created_at):
+        base = _slug(nodes[nid].claim)
+        candidate = base
+        if candidate in used:
+            node_hash = hashlib.sha256(nid.encode()).hexdigest()[:6]
+            candidate = f"{base}-{node_hash}"
+            suffix = 2
+            while candidate in used:
+                candidate = f"{base}-{node_hash}-{suffix}"
+                suffix += 1
+        used.add(candidate)
+        slugs[nid] = candidate
+    return slugs
+
+
+def export(task, wiki_path: str, select_top_n: int = 10, force: bool = False) -> int:
     store = RecordStore(task)
     nodes = store.nodes()
     ledger = C.compute_ledger(store, task["credit"])
     ranked = sorted(nodes.keys(), key=lambda nid: ledger.hypothesis_weights.get(nid, 0.0), reverse=True)
     selected = ranked[:select_top_n]
     today = now_iso()[:10]
-    slugs = {nid: _slug(nodes[nid].claim) for nid in nodes}
+    slugs = _unique_slugs(nodes)
     thesis_dir = os.path.join(wiki_path, "wiki", "thesis")
     os.makedirs(thesis_dir, exist_ok=True)
     n = 0
@@ -120,6 +158,13 @@ def export(task, wiki_path: str, select_top_n: int = 10) -> int:
         node = nodes[nid]
         parent_slugs = [slugs.get(p, p) for p in node.parents]
         path = os.path.join(thesis_dir, f"{slugs[nid]}.md")
+        if os.path.isfile(path) and not force:
+            with open(path, "r", encoding="utf-8") as f:
+                existing = f.read()
+            if _q(node.claim) not in existing:
+                raise FileExistsError(
+                    f"{path} already holds a different page (same slug, different hypothesis); "
+                    f"pass force=True to overwrite")
         with open(path, "w", encoding="utf-8") as f:
             f.write(_page(node, parent_slugs, today))
         n += 1

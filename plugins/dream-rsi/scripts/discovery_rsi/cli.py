@@ -191,7 +191,7 @@ def cmd_export_sft(args):
 
 def cmd_export_wiki(args):
     task = _task(args)
-    n = WIKI.export(task, args.wiki, select_top_n=args.top_n)
+    n = WIKI.export(task, args.wiki, select_top_n=args.top_n, force=args.force)
     print(json.dumps({"ok": True, "wiki": args.wiki, "pages_written": n}))
 
 
@@ -264,6 +264,7 @@ def build_parser():
 
     ew = sp.add_parser("export-wiki", help="write selected hypotheses as LLM Wiki pages")
     ew.add_argument("--wiki", required=True); ew.add_argument("--top-n", dest="top_n", type=int, default=10)
+    ew.add_argument("--force", action="store_true", help="overwrite a different page already at a colliding slug")
     ew.set_defaults(fn=cmd_export_wiki)
 
     mp = sp.add_parser("mcp", help="run the stdio MCP server (standalone; normally merged into dream-rsi's)")
