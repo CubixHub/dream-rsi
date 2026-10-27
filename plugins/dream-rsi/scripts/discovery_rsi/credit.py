@@ -25,14 +25,22 @@ training-time machinery out of scope here -- documented at each site, not hidden
   summarize the evidence available at their update time ... without claiming an exact batch
   re-inference of the complete comparison graph" (Appendix B.1), so this is within the paper's
   own stated approximation.
-* Rank r_h (Eq. 15) is computed over one stratum = all hypotheses rated within the run's
-  current cycle, rather than per rubric/dataset/comparison-pool stratification.
+* Rank r_h (Eq. 15) is computed over one stratum = every hypothesis rated anywhere in the run so
+  far (across all cycles `compute_ledger` has seen, since it is called on the whole store, not a
+  per-cycle slice), rather than per rubric/dataset/comparison-pool stratification. (Corrected
+  2026-10-26 review: an earlier version of this docstring said "within the run's current cycle",
+  which did not match `hypothesis_weight`'s actual pool -- `ratings` is built from every node id
+  in `store.nodes()`, with no cycle filter.)
 * Global scientific families (Appendix B.4) reduce to local ancestry families (no
   cross-snapshot proposal-identity matching across separate runs is implemented).
-* Objective balancing (Eq. 21, B.5) treats the whole run as one domain (eta_d = 1) and each
-  history as its own shared-memory group (no campaign-memory/resumed-trajectory closure is
-  tracked) -- so balance_objective reduces to a renormalization of w_i within the run. This
-  is a conservative simplification: it never inflates credit beyond w_i.
+* Objective balancing (Eq. 21, B.5) treats the whole run as one domain (eta_d = 1) *and one
+  shared-memory group* (no campaign-memory/resumed-trajectory closure is tracked, so every
+  history that earned any credit falls into the same group) -- so `balance_objective`
+  (`compute_ledger`'s final step) reduces to `w_i / sum_k w_k` over ALL credited histories in the
+  run, a single renormalization, never per-history. This is a conservative simplification: it
+  never inflates credit beyond w_i. (Corrected 2026-10-26 review: an earlier version of this
+  docstring said "each history as its own shared-memory group", which would describe `w_i / w_i
+  == 1` for every history -- not what the code computes.)
 """
 from __future__ import annotations
 
@@ -280,7 +288,8 @@ def compute_ledger(store: RecordStore, cfg: dict) -> CreditLedger:
             history_totals[i] = history_totals.get(i, 0.0) + b
     ledger.trajectory_weights = {i: min(w_max, t) for i, t in history_totals.items()}
 
-    # Objective balancing (Eq. 21): one domain, one history == one group (PAPER-GAP; see docstring).
+    # Objective balancing (Eq. 21): one domain, one shared-memory group for the whole run
+    # (PAPER-GAP; see module docstring) -- every credited history divides by the SAME total.
     total_w = sum(ledger.trajectory_weights.values())
     if total_w > 0:
         ledger.balanced = {i: w / total_w for i, w in ledger.trajectory_weights.items()}

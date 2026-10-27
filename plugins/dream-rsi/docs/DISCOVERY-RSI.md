@@ -82,13 +82,15 @@ not loop infrastructure).
 2. Preference inference is a sequential stream of single-comparison updates, not a batched
    approximate-message-passing solve over the whole comparison graph — the paper itself allows
    this ("stored online updates ... without claiming an exact batch re-inference").
-3. Rank r_h (Eq. 15) is computed over one stratum = the whole cycle's rated hypotheses, not
-   per rubric/dataset/comparison-pool.
+3. Rank r_h (Eq. 15) is computed over one stratum = every hypothesis rated anywhere in the run so
+   far (across all cycles, since `compute_ledger` is called on the whole store, not a per-cycle
+   slice), not per rubric/dataset/comparison-pool.
 4. Global scientific families (Appendix B.4) reduce to local ancestry families: no cross-snapshot
    proposal-identity matching across separate runs.
-5. Objective balancing (Eq. 21) treats the run as one domain and each history as its own group
-   (no campaign-memory/resumed-trajectory closure tracked) — a conservative renormalization of
-   w_i, never an inflation beyond it.
+5. Objective balancing (Eq. 21) treats the run as one domain *and one shared-memory group* (no
+   campaign-memory/resumed-trajectory closure tracked, so every credited history falls into the
+   same group) — a single `w_i / sum_k w_k` renormalization over all of them, never an inflation
+   beyond w_i.
 
 ## 5. Harness replay (Section 3.4, Appendix A.4), as implemented
 
