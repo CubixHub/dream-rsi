@@ -18,6 +18,13 @@ SCRIPTS_DIR = os.path.join(ROOT, "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
+# Hermeticity (self-discovered 2026-10-26, same incident as test_async_eval.py): this file drives
+# the real `dreamrsi` CLI (via cli.main() in-process and via mcp_server's own subprocess calls to
+# bin/dreamrsi), both of which read os.environ directly and have no hermeticity of their own
+# otherwise — they depend entirely on run_tests.sh's ambient DREAMRSI_NO_MEMORY=1. Force it here
+# too so this file is hermetic no matter how it's invoked.
+os.environ["DREAMRSI_NO_MEMORY"] = "1"
+
 from dream_rsi import cli, mcp_server  # noqa: E402
 
 

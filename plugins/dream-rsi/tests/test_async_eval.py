@@ -12,6 +12,16 @@ PLUGIN = os.path.dirname(HERE)
 DREAMRSI = os.path.join(PLUGIN, "bin", "dreamrsi")
 sys.path.insert(0, os.path.join(PLUGIN, "scripts"))
 
+# Hermeticity (self-discovered 2026-10-26): this file drives the real `dreamrsi` CLI via
+# subprocess.run([DREAMRSI, ...]), which inherits this process's environment by default. Unlike
+# tests that go through _util.init_toy_task (which patches memory off after init), these tests call
+# `dreamrsi init`/`evaluate`/`step` directly and have no hermeticity of their own — they depend
+# entirely on run_tests.sh's ambient DREAMRSI_NO_MEMORY=1. Running this module any other way (e.g.
+# `python3 -m unittest tests.test_async_eval.SomeTest` directly, without the run_tests.sh wrapper)
+# previously wrote real session data into a real Honcho workspace. Force it here too, so this file
+# is hermetic no matter how it's invoked.
+os.environ["DREAMRSI_NO_MEMORY"] = "1"
+
 from dream_rsi.config import Task  # noqa: E402
 from dream_rsi.engines import MockEngine  # noqa: E402
 from dream_rsi.state import RunLock, LockHeld  # noqa: E402
@@ -55,15 +65,49 @@ class TestAsyncEvaluation(unittest.TestCase):
         self.assertEqual(len(tree["nodes"]), 3)
         self.assertFalse(os.path.exists(os.path.join(self.root, "runs", "iter_0001", "evaluating.lock")))
 
+    def _make_single_cell_root(self):
+        """A second, independent 1-worker/1-round task with the same sleep-patched evaluate.py, used
+        only to measure one evaluation's wall time on this machine right now (startup cost, current
+        CPU load) instead of asserting against a fixed constant — see test_parallel_and_idempotent_
+        evaluate's baseline-normalized timing (independent review, 2026-10-26: a fixed `< 4.0 s`
+        threshold flaked once under CPU load)."""
+        tmp = tempfile.mkdtemp(prefix="dreamrsi-async-baseline-")
+        root = os.path.join(tmp, ".dream-rsi")
+        subprocess.run([DREAMRSI, "--root", root, "init", "--from-example", "toy-task", "--engine", "mock",
+                        "--workers", "1", "--rounds", "1", "--revisions", "1"], capture_output=True, check=True)
+        p = os.path.join(root, "evaluate.py")
+        s = open(p).read().replace("def main():", "def main():\n    import time; time.sleep(1.5)", 1)
+        open(p, "w").write(s)
+        r = _step(root)
+        MockEngine(Task.load(root)).discovery(r)
+        return root
+
     def test_parallel_and_idempotent_evaluate(self):
+        # Baseline: time a single 1.5 s evaluation through the exact same `dreamrsi evaluate`
+        # command, on this machine, right now — normalizes away process-startup cost and whatever
+        # load the box happens to be under, instead of comparing to a fixed wall-clock constant.
+        baseline_root = self._make_single_cell_root()
+        t0 = time.time()
+        bp = subprocess.run([DREAMRSI, "--root", baseline_root, "evaluate", "--pending", "--parallelism", "3"],
+                            capture_output=True, text=True)
+        baseline = time.time() - t0
+        self.assertEqual(len(json.loads(bp.stdout)["evaluated"]), 1)
+
         r = _step(self.root)
         MockEngine(Task.load(self.root)).discovery(r)
         t0 = time.time()
         p = subprocess.run([DREAMRSI, "--root", self.root, "evaluate", "--pending", "--parallelism", "3"],
                            capture_output=True, text=True)
+        parallel = time.time() - t0
         out = json.loads(p.stdout)
         self.assertEqual(len(out["evaluated"]), 3)
-        self.assertLess(time.time() - t0, 4.0, "three 1.5 s evaluations in parallel must take well under 4.5 s")
+        # true parallel execution of 3 equal-cost evaluations costs about one evaluation's worth of
+        # wall time; serial would cost about 3x. 2.2x leaves headroom for scheduling/IO noise while
+        # still clearly distinguishing "ran in parallel" from "ran one after another".
+        self.assertLess(parallel, 2.2 * baseline,
+                        f"three parallel 1.5s evaluations took {parallel:.2f}s vs a {baseline:.2f}s "
+                        f"single-evaluation baseline (serial would be ~{3 * baseline:.2f}s) — looks serial")
+        self.assertLess(parallel, 30.0, "hang guard: parallel evaluation should never take this long")
         p = subprocess.run([DREAMRSI, "--root", self.root, "evaluate", "--pending"], capture_output=True, text=True)
         self.assertEqual(json.loads(p.stdout)["evaluated"], [], "already-scored cells are not re-evaluated")
         r = _step(self.root)

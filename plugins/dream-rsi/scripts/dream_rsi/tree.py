@@ -54,6 +54,10 @@ class Node:
     artifact_hash: str | None = None
     agent_calls: int = 1
     cost: dict = field(default_factory=dict)
+    # contribution record (DiscoveryRSI, arXiv:2610.23839 — 1.5.0): which harness produced this
+    # attempt, and the model it was asked to use (if known). Defaults keep old tree.json files valid.
+    harness: str = "claude"
+    harness_model: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

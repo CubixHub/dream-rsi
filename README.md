@@ -1,6 +1,6 @@
 # Dream-RSI — a self-improving exploration loop for Claude Code, Codex CLI, Kimi CLI, DSH and Antigravity CLI
 
-**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.4.0 (main plugin) · 0.3.1 (Jev variant) · MIT
+**Repository:** [github.com/CubixHub/dream-rsi](https://github.com/CubixHub/dream-rsi) · version 1.5.0 (main plugin) · 0.3.1 (Jev variant) · MIT
 
 An independent, native implementation of **Dream-RSI: Recursive Self-Improvement through Evolving Worlds**
 — the September 2026 paper from Google DeepMind, Google, the University of Maryland and the University
@@ -121,8 +121,11 @@ Scores are canonical larger-is-better: set `score_direction: "min"` for lower-is
 | `grid.cold_start_margin` | extra roots in the cold-start grid so iteration-1 dreaming can discriminate policies (self-discovered) | 1 |
 | `selection.require_pressure_to_promote` | keep the incumbent when the winning challenger showed no branch/width/stop choice in any replay world (self-discovered) | false |
 | `agent.engine` | `subagents` (in-session), `teammates`, `workflow`, `headless`, `mock` | subagents |
-| `agent.worker` | headless worker harness: `claude`, `codex`, `kimi`, `kimi-cli`, `dsh`, `agy`, `custom` | claude |
+| `agent.worker` | headless worker harness — single name, or a **mixed pool**: `"claude,agy"`, `["claude","agy"]`, `{"claude":2,"agy":1}` | claude |
+| `agent.developer_worker` | single harness for the dreaming phase | pool's first entry |
+| `agent.default_worker` (or env `DREAMRSI_DEFAULT_WORKER`) | used when `agent.worker` is unset | — |
 | `agent.model` / `agent.developer_model` / `agent.worker_model` | models (Claude aliases for `claude`; native names for other workers) | sonnet |
+| `agent.worker_models` | per-harness, per-role models: `{"agy": {"discovery": "gemini-3.8-flash-high", "developer": "gemini-4-argon-high"}}` | — |
 | `candidates_per_revision` | extension: parallel developer candidates per version | 1 |
 | `memory.honcho.enabled` | log milestones to a local Honcho | false |
 
@@ -133,6 +136,7 @@ dreamrsi init [--from-example toy-task] [--workers W] [--rounds K1] [--revisions
 dreamrsi step [--dry] [--force] [--format json|prompt]   # advance; print the next LLM action
 dreamrsi run --engine headless|mock --worker <harness> --iterations N
 dreamrsi status [--brief] | report | cancel | loop start|stop|status | replay --policy F --world iter_0001
+dreamrsi memory check | recall "<query>" | ingest [--dry-run]
 dreamrsi selftest | mcp
 ```
 
@@ -165,11 +169,67 @@ Design and open questions: [docs/VARIANT-JEV.md](docs/VARIANT-JEV.md). The syste
 twelve implemented (1.2.1 and 1.3.0), and the loop's own dream replaced its policy twice —
 [docs/SELF-RUN-2026-09-21.md](docs/SELF-RUN-2026-09-21.md).
 
-## Honcho (optional)
+## Mixed worker pool + contribution record
 
-Off by default. With `memory.honcho.enabled: true` (or `DREAMRSI_HONCHO=1`) the loop posts one message per
-milestone (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`) to a local Honcho
-(workspace `infra`, session `dream-rsi-<task>`, peer `memory.honcho.peer`). Fail-open.
+The **headless** engine (`dreamrsi run --engine headless --worker ...` / `agent.worker`) can run more
+than one harness side by side in the same run — `claude,agy`, `["claude","agy"]`, or a weighted
+`{"claude": 2, "agy": 1}` / `"claude:2,agy:1"`. Discovery cells are assigned a harness deterministically
+(round-robin by position; a harness not on PATH is dropped with one warning); the single-string form
+(`agent.worker: "agy"`) still works unchanged, and `DREAMRSI_DEFAULT_WORKER=agy` (or `agent.default_worker`)
+makes a harness the default when none is given — `dream-rsi:init`/`dreamrsi init` writes it into new
+tasks. The in-session engines (subagents/teammates/workflow) are always the one harness running the
+session; mixing only applies to headless workers, each of which can also get its own per-role model via
+`agent.worker_models`.
+
+Every recorded node carries its harness and model (`tree.json`'s `Node.harness`/`harness_model`,
+default `"claude"`/`null` so older runs still load) — the "contribution record" idea from DiscoveryRSI
+(arXiv:2610.23839): credit must be attributable to the history that produced it. `dreamrsi report`
+adds a per-harness table (attempts, valid rate, best/mean score) once more than one harness has run.
+The memory layer carries this through: Honcho peers are harness-named (`agy-dream-discovery`,
+`claude-dream-developer`, ...), lessons are recorded under the node's own harness peer, recall queries
+both that peer and the shared `dream-rsi-pool` peer so harnesses learn from each other but stay
+attributable, and the LLM Wiki / Cognee outputs carry a harness column too.
+
+## Memory: Honcho + LLM Wiki + Cognee
+
+Every Dream-RSI run is a continual learner across runs and projects, wired into the user's local
+memory stack (`scripts/dream_rsi/memory.py` + `memory_record.py` + `memory_cognee.py`/
+`cognee_runner.py`; stdlib only, no LLM calls on the dream-rsi side, fail-open on every network/
+subprocess/parse error — a backend being down never changes the loop's behaviour):
+
+- **Recall.** Discovery-agent and policy-developer prompts get a bounded `## Prior learnings (memory)`
+  section with up to three sub-sections, each labelled background, not instructions:
+  - top-k conclusions from **Honcho** (`POST /conclusions/query`, local, workspace resolved from
+    `HONCHO_WORKSPACE_ID`/`HONCHO_WORKSPACE`, the project's `.mcp.json`, or `infra`; the retired `dev`
+    workspace is refused);
+  - top-k related pages from a detected **LLM Wiki** project (folder with `schema.md` + `wiki/`);
+  - top-k source passages from **Cognee** (`SearchType.CHUNKS`, vector-only, no LLM call) over the
+    configured dataset(s), run as a subprocess of the cognee-mcp venv's interpreter (no HTTP server).
+- **Lessons.** Discovery and policy-developer agents may write `lessons.json` next to their output
+  (`{lesson, kind: procedural|factual|pitfall, applies_when, does_not_apply_when, evidence,
+  confidence}`, 0-5 entries) — missing or malformed never fails the attempt/revision.
+- **Record.** Every recorded attempt and accepted revision posts a compact message to the run's Honcho
+  session (`wf-<project>-<yyyymmdd>-dream-rsi-<task>`); each frozen iteration distills harvested
+  lessons into Honcho conclusions (deduped against what's already known) and, if a wiki project is
+  detected, writes/updates one page at `wiki/synthesis/dream-rsi-<task>.md` (never under `raw/`) and
+  calls `pages/embed`. Durable artifacts (iteration summaries, winning proposals, lessons — never
+  whole node trees) are also ingested into a Cognee dataset via `add` + `cognify`, **detached** (own
+  log + lock file under `.dream-rsi/`), by default only at `end_of_run` — never `per_iteration`, since
+  Cognee's graph DB is **single-writer**: every search made while an ingest is running fails with a
+  lock error, which recall treats as a normal fail-open skip. A second ingest while one is running is
+  skipped with a warning, never queued or raced. `memory.cognee.write`: `end_of_run` (default) /
+  `per_iteration` / `off`; `dreamrsi memory ingest [--dry-run]` triggers it manually.
+- **Separate from this:** `memory.honcho.enabled` (legacy, off by default, unaffected by the above)
+  still posts one milestone message (`iteration_frozen`, `dream_started`, `policy_selected`, `run_done`)
+  per the original minimal Honcho logger.
+
+`dreamrsi memory check` reports reachability and the resolved workspace/session/wiki project/Cognee
+dataset + lock state (no secrets); `dreamrsi memory recall "<query>"` previews what would be injected
+into a prompt. Each backend has its own config switch — `memory.honcho.{recall_enabled,record_enabled}`,
+`memory.llm_wiki.enabled`, `memory.cognee.enabled` — each `true`/`false`/`"auto"` (auto means on when
+reachable/available). `DREAMRSI_NO_MEMORY=1` hard-disables everything regardless of config (used by the
+test suites, which never talk to a real Honcho/LLM Wiki/Cognee instance — Cognee tests point
+`memory.cognee.venv_py`/`runner_script` at a local fake script instead of the real venv).
 
 ## Troubleshooting
 
@@ -197,17 +257,23 @@ plugins/dream-rsi-jev/       the Jev (TypeSafe System One) variant plugin — se
 plugins/dream-rsi/           the plugin (Claude Code) and the shared runtime
   bin/                       dreamrsi · dreamrsi-mcp · dreamrsi-install-harness
   scripts/dream_rsi/         runtime: tree, question (replay + online stepper), policy sandbox, scoring,
-                             rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho
+                             rollout, dream, cli, mcp_server, workers, engines, install_harness, honcho,
+                             memory (recall + Honcho/LLM Wiki clients), memory_record (lessons + record),
+                             memory_cognee + cognee_runner (Cognee: subprocess, detached ingest, lock)
   commands/ agents/ skills/ hooks/ workflows/   Claude Code surface
   integrations/{codex,kimi,kimi-cli,dsh,agy}/   other harnesses
-  templates/ examples/toy-task/ tests/ (189 tests)
+  templates/ examples/toy-task/ tests/ (290 tests)
 docs/                        DESIGN.md · SPEC.md · ARCHITECTURE.md · HARNESSES.md · EXPANSIONS.md (roadmap) · TASKS.md · the paper
 ```
 
 ## Tests
 
 ```bash
-cd plugins/dream-rsi && bash tests/run_tests.sh      # 189 unit/integration tests, ~20 s, no network
+cd plugins/dream-rsi && bash tests/run_tests.sh      # 290 unit/integration tests, ~30 s, no network (sets
+                                                      # DREAMRSI_NO_MEMORY=1: memory tests use local stub
+                                                      # HTTP servers / a fake Cognee runner script, never
+                                                      # a real Honcho/LLM Wiki/Cognee instance; mixed-
+                                                      # worker-pool tests use mock.patch for availability)
 cd plugins/dream-rsi-jev && bash tests/run_tests.sh  # 16 Jev-variant tests (mock client)
 ./bin/dreamrsi selftest                             # 2 mock iterations of the toy task
 ```

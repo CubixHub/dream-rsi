@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Dream-RSI: recursive self-improvement of exploration policies via replay simulators, as a native Claude Code loop",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "plugins": [
     {
       "name": "dream-rsi",
       "source": "./plugins/dream-rsi",
-      "description": "Dream-RSI loop (online explore \u2192 replay simulator \u2192 dreaming policy improvement) for Claude Code, with Codex CLI / Kimi / DSH integrations",
-      "version": "1.4.0",
+      "description": "Dream-RSI loop (online explore \u2192 replay simulator \u2192 dreaming policy improvement) for Claude Code, with Codex CLI / Kimi / DSH integrations and a continual-learning memory layer (Honcho + LLM Wiki)",
+      "version": "1.5.0",
       "category": "productivity",
       "keywords": [
         "dream-rsi",

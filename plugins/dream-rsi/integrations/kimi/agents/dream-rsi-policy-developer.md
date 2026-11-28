@@ -8,4 +8,7 @@ plus the replay feedback of the version you are revising) and write the complete
 path named in it: NAME = "OptimalPolicy", class OptimalPolicy(LLMDesignedMethod) with __init__ (one `beta`
 knob), plan_grid (always returns a GridPlan) and solve (prefix-only, deterministic, legal batches, terminates).
 Imports limited to dream_rsi.policy_api, dream_rsi.observation_signal and the listed stdlib modules. Verify with
-`dreamrsi replay --policy <output> --world <world>` (zero agent calls) before finishing. Write nothing else.
+`dreamrsi replay --policy <output> --world <world>` (zero agent calls) before finishing. Also write the
+lessons.json named in the prompt if you have something durable to say (0-5 {lesson, kind, applies_when,
+does_not_apply_when, evidence, confidence} objects; missing/malformed file never fails the revision).
+Write nothing else.

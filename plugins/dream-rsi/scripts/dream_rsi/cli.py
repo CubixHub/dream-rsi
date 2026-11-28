@@ -36,12 +36,15 @@ def _task(args) -> Task:
 
 def _logger(task: Task):
     from .honcho import HonchoLogger, MILESTONES
+    from .memory_record import MemoryContext
     hl = HonchoLogger(task["name"], task.data.get("memory", {}).get("honcho"), task.project_dir)
+    mem = MemoryContext(task)
 
     def log(event, **f):
         log_event(task.log_file(), event, **f)
         if event in MILESTONES:
             hl.event(event, **f)
+        mem.on_event(event, **f)
     return log
 
 
@@ -225,7 +228,8 @@ def _spawn_discovery(task: Task, st: State, t: int, p: dict, waiting: bool, dry:
     for c in p["detail"]:
         cells.append({"cell": c["cell"], "branch": c["branch"], "attempt": c["attempt"], "node_dir": c["node_dir"],
                       "prompt_file": c["prompt_file"], "agent_done": c.get("agent_done", False),
-                      "has_artifact": c.get("has_artifact", False)})
+                      "has_artifact": c.get("has_artifact", False), "harness": c.get("harness", "claude"),
+                      "harness_model": c.get("harness_model")})
     todo = [c for c in cells if not (c["agent_done"] or c["has_artifact"])] if waiting else cells
     msg = ("Some cells have no AGENT_DONE/artifact yet. Spawn (or re-spawn) agents for the listed cells, wait for "
            "them, then run `dreamrsi step` again. Use `dreamrsi step --force` to evaluate as-is (missing artifacts score as failures)."
@@ -318,6 +322,11 @@ def cmd_init(args):
         data["agent"]["model"] = args.model
     if getattr(args, "worker", None):
         data["agent"]["worker"] = args.worker
+    elif os.environ.get("DREAMRSI_DEFAULT_WORKER") and \
+            data["agent"].get("worker", DEFAULTS["agent"]["worker"]) == DEFAULTS["agent"]["worker"]:
+        # DREAMRSI_DEFAULT_WORKER only steers *new* task.json scaffolding (--worker on the CLI, or an
+        # existing task's own agent.worker, always wins); the plugin's built-in default stays "claude".
+        data["agent"]["worker"] = os.environ["DREAMRSI_DEFAULT_WORKER"]
     atomic_write_json(os.path.join(root, "task.json"), data)
     pol = os.path.join(root, "policies", "policy.py")
     if not os.path.isfile(pol) or args.force:
@@ -392,6 +401,22 @@ def cmd_status(args):
 def cmd_report(args):
     task = _task(args)
     print(report_markdown(task, State(task.state_file())))
+
+
+def cmd_memory(args):
+    task = _task(args)
+    from . import memory as M
+    if args.memory_cmd == "check":
+        print(json.dumps(M.check(task), indent=2, default=str))
+    elif args.memory_cmd == "recall":
+        print(M.recall_preview(task, args.query))
+    elif args.memory_cmd == "ingest":
+        from . import memory_cognee as MC
+        ccfg = MC.CogneeConfig.load(task)
+        res = MC.start_detached_ingest(task, ccfg, scope="end_of_run",
+                                       warn=lambda m: log_event(task.log_file(), "memory_warning", message=m),
+                                       dry_run=bool(args.dry_run))
+        print(json.dumps(res, indent=2, default=str))
 
 
 def cmd_loop(args):
@@ -479,6 +504,16 @@ def cmd_selftest(args):
     ns = argparse.Namespace(root=root, force=False, from_example="toy-task", name=None, eval_program=None, evaluate=None,
                             workers=3, rounds=3, replay_rounds=None, revisions=2, score_direction=None, engine="mock", model=None, worker=None)
     cmd_init(ns)
+    # selftest is a throwaway self-check, not a real run: never let an "auto"-enabled memory layer
+    # (reachable local Honcho/LLM Wiki + ambient workspace env vars from whatever project this runs
+    # inside) write real session/message/page data on the user's behalf.
+    selftest_task = Task.load(root)
+    selftest_task.data["memory"]["honcho"]["recall_enabled"] = False
+    selftest_task.data["memory"]["honcho"]["record_enabled"] = False
+    selftest_task.data["memory"]["llm_wiki"]["enabled"] = False
+    selftest_task.data["memory"]["cognee"]["enabled"] = False
+    selftest_task.data["memory"]["cognee"]["write"] = "off"
+    selftest_task.save()
     ns2 = argparse.Namespace(root=root, engine="mock", model=None, worker=None, iterations=2, max_steps=200, quiet=not args.verbose)
     cmd_run(ns2)
     task = Task.load(root)
@@ -504,7 +539,8 @@ def build_parser():
     a.add_argument("--workers", type=int); a.add_argument("--rounds", type=int); a.add_argument("--replay-rounds", dest="replay_rounds", type=int)
     a.add_argument("--revisions", type=int); a.add_argument("--score-direction", dest="score_direction", choices=["max", "min"])
     a.add_argument("--engine", choices=["subagents", "teammates", "headless", "mock", "workflow"]); a.add_argument("--model")
-    a.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
+    a.add_argument("--worker", help="single name, comma-separated list, or 'name:weight,...' for a mixed pool "
+                                    "(e.g. claude,agy or claude:2,agy:1); see agent.worker in task.json")
     a.add_argument("--from-example", dest="from_example"); a.add_argument("--force", action="store_true")
     a.set_defaults(fn=cmd_init)
 
@@ -529,6 +565,15 @@ def build_parser():
     sp.add_parser("report").set_defaults(fn=cmd_report)
     sp.add_parser("cancel").set_defaults(fn=cmd_cancel)
 
+    mem = sp.add_parser("memory", help="continual-learning memory layer (Honcho + LLM Wiki)")
+    msp = mem.add_subparsers(dest="memory_cmd", required=True)
+    msp.add_parser("check", help="reachability + resolved workspace/session/wiki project (no secrets)")
+    mr = msp.add_parser("recall", help="print what the recall section would inject into a prompt")
+    mr.add_argument("query")
+    mi = msp.add_parser("ingest", help="manually trigger the end-of-run Cognee ingest (detached)")
+    mi.add_argument("--dry-run", action="store_true", help="list materials that would be ingested; no subprocess")
+    mem.set_defaults(fn=cmd_memory)
+
     lp = sp.add_parser("loop"); lsp = lp.add_subparsers(dest="loop_cmd", required=True)
     ls = lsp.add_parser("start"); ls.add_argument("--iterations", type=int, required=True); ls.add_argument("--session-id", dest="session_id")
     lsp.add_parser("stop"); lsp.add_parser("status"); lp.set_defaults(fn=cmd_loop)
@@ -539,7 +584,7 @@ def build_parser():
 
     rn = sp.add_parser("run", help="run the loop with the mock or headless engine (no Claude session needed)")
     rn.add_argument("--iterations", type=int, default=1); rn.add_argument("--engine", choices=["mock", "headless"])
-    rn.add_argument("--model"); rn.add_argument("--worker", choices=["claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"])
+    rn.add_argument("--model"); rn.add_argument("--worker", help="single name or a mixed pool, e.g. claude,agy or claude:2,agy:1")
     rn.add_argument("--max-steps", dest="max_steps", type=int, default=500)
     rn.add_argument("--quiet", action="store_true"); rn.set_defaults(fn=cmd_run)
 

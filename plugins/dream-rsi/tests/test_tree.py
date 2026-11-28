@@ -69,6 +69,18 @@ class TestNodeFromDict(unittest.TestCase):
         n = Node.from_dict(d)
         self.assertEqual(n.id, "b00a00")
 
+    def test_harness_defaults_to_claude_for_old_tree_json(self):
+        # contribution record (1.5.0): a tree.json written before this field existed must still load.
+        n = Node.from_dict(self._base())
+        self.assertEqual(n.harness, "claude")
+        self.assertIsNone(n.harness_model)
+
+    def test_harness_roundtrips(self):
+        n = Node.from_dict(self._base(harness="agy", harness_model="gemini-3.8-flash-high"))
+        self.assertEqual(n.harness, "agy")
+        self.assertEqual(n.harness_model, "gemini-3.8-flash-high")
+        self.assertEqual(n.to_dict()["harness"], "agy")
+
 
 class TestDiscoveryTreeStructure(unittest.TestCase):
     def test_root_must_have_null_parent(self):

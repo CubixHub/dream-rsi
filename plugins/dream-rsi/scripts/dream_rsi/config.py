@@ -39,8 +39,50 @@ DEFAULTS = {
     "policy_limits": {"wall_sec": 30, "cpu_sec": 20, "mem_mb": 512},
     "agent": {"engine": "subagents", "model": "sonnet", "developer_model": "sonnet",
               "max_turns": 40, "worker": "claude", "worker_model": None, "developer_worker_model": None,
-              "worker_timeout_sec": 3600, "worker_args": [], "command": None},
-    "memory": {"honcho": {"enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None}},
+              "worker_timeout_sec": 3600, "worker_args": [], "command": None,
+              # mixed worker pool (1.5.0, workers.py): "worker" may also be a list (["claude","agy"]) or
+              # a weighted map ({"claude":2,"agy":1}) — single-string form keeps working unchanged.
+              # developer_worker: single harness for dreaming; default = first pool entry.
+              "developer_worker": None, "default_worker": None, "worker_models": {},
+              # worker_env/worker_honcho_hooks (1.5.0, workers.run_worker): by default every worker
+              # subprocess gets HONCHO_ENABLED=false in its child env, so the Honcho Claude Code
+              # plugin's own ambient hooks never capture a headless worker's raw prompt as a message
+              # from the user's own Honcho peer (dream-rsi's own memory layer already records
+              # structured attempts/lessons; that capture would be redundant and polluting). Set
+              # worker_honcho_hooks: true to opt back in, or set worker_env explicitly (merged last,
+              # always wins, e.g. {"HONCHO_ENABLED": "true"}) for finer control.
+              "worker_env": {}, "worker_honcho_hooks": False},
+    "memory": {
+        "honcho": {
+            "enabled": False, "base_url": None, "workspace": None, "peer": None, "session": None,
+            # continual-learning layer (memory.py/memory_record.py) — independent of the milestone
+            # logger above ("enabled"); "auto" = on when the server is reachable, no network = silent no-op.
+            # discovery_peer/developer_peer are "{harness}"-templated (1.5.0): one Honcho peer per
+            # harness (agy-dream-discovery, claude-dream-discovery, ...), so lessons stay attributable
+            # while orchestrator_peer is the harness-agnostic shared pool every harness's recall queries.
+            "recall_enabled": "auto", "record_enabled": "auto", "user_peer": "user",
+            "discovery_peer": "{harness}-dream-discovery", "developer_peer": "{harness}-dream-developer",
+            "orchestrator_peer": "dream-rsi-pool", "top_k": 5, "timeout_sec": 5,
+        },
+        "llm_wiki": {
+            "enabled": "auto", "base_url": None, "project": None, "write_pages": True,
+            "pages_dir": "wiki/synthesis", "index_heading": None, "frontmatter_extra": {}, "top_k": 5,
+            "timeout_sec": 5,
+        },
+        "cognee": {
+            # no HTTP server: driven as a subprocess of the cognee-mcp venv's interpreter (fail-open,
+            # single-writer graph — see memory_cognee.py). "auto" = on when the venv is present.
+            "enabled": "auto", "venv_py": None, "env_file": None, "runner_script": None,
+            "dataset": None, "recall_datasets": None,
+            "write": "end_of_run",   # end_of_run (default) | per_iteration | off
+            "top_k": 5, "timeout_sec": 20,
+            # tokens per chunk passed explicitly to cognee.cognify: left to cognee's own auto-sizing,
+            # a high-context LLM provider (e.g. MiniMax M3's 1M tokens) can turn a whole document
+            # into one chunk, so CHUNKS search returns one oversized hit instead of citable passages.
+            "chunk_size": 800,
+        },
+        "recall": {"max_chars": 3500},
+    },
     "extensions": {"paths": [], "screeners": [], "enrichers": [], "feedback": [], "candidate_screeners": [], "cell_order": None},
     "directions": [],
     "history_dirs": [],
@@ -111,8 +153,18 @@ class Task:
             raise ConfigError(f"problem_file missing: {self.path(d['problem_file'])}")
         if d["agent"]["engine"] not in ("subagents", "teammates", "headless", "mock", "workflow"):
             raise ConfigError("agent.engine must be subagents|teammates|headless|mock|workflow")
-        if d["agent"].get("worker") not in (None, "claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom"):
-            raise ConfigError("agent.worker must be claude|codex|kimi|kimi-cli|dsh|agy|custom")
+        known = ("claude", "codex", "kimi", "kimi-cli", "dsh", "agy", "custom")
+        worker = d["agent"].get("worker")
+        # worker may be a single name, a comma-separated string (optionally "name:weight" per
+        # token), a list, or a {name: weight} map (mixed worker pool, 1.5.0, workers.py) — validate
+        # every named entry, not just the whole value.
+        from .workers import pool_names
+        for name in (pool_names(worker) if worker is not None else []):
+            if name not in known:
+                raise ConfigError(f"agent.worker entry {name!r} must be one of claude|codex|kimi|kimi-cli|dsh|agy|custom")
+        dw = d["agent"].get("developer_worker")
+        if dw is not None and dw not in known:
+            raise ConfigError("agent.developer_worker must be one of claude|codex|kimi|kimi-cli|dsh|agy|custom")
 
     # ---- accessors -------------------------------------------------------------
     def __getitem__(self, k):

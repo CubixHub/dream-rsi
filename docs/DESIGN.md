@@ -153,9 +153,20 @@ Per the user's global routing: main session orchestrates; discovery agents defau
 policy developer default `sonnet` (configurable, e.g. `opus` when the user allows). No model is
 hard-coded in agent bodies; `task.json` decides.
 
-### D10. Memory integration is optional and off the critical path
-The run directory is the ground truth. `dreamrsi report` emits Markdown; a `--honcho` flag in the
-command docs suggests saving conclusions, but nothing in the loop depends on Honcho/Cognee/LLM Wiki.
+### D10. Memory integration is deep but still off the critical path
+The run directory remains the ground truth; `memory.py`/`memory_record.py`/`memory_cognee.py` (1.5.0)
+make every run a continual learner across runs and projects by recalling Honcho conclusions + LLM
+Wiki pages + Cognee source-chunk search into discovery/policy-developer prompts, and recording
+harvested `lessons.json` back as Honcho messages/conclusions, a per-run wiki page, and a detached
+Cognee ingest (ARCHITECTURE.md "Memory layer"). Honcho/LLM Wiki calls are stdlib HTTP with a short
+timeout; Cognee has no server and is driven as a subprocess of the cognee-mcp venv's interpreter
+(`cognee_runner.py`, never imported) with a hard timeout — same fail-open contract either way: a
+failure degrades to a no-op and one `log.jsonl` warning, never an exception. The step state machine,
+replay, scoring and selection never read or depend on memory state. Cognee's graph DB is
+single-writer, so writes are detached and default to `end_of_run` only, guarded by a lock file.
+`DREAMRSI_NO_MEMORY=1` hard-disables all three (used by the test suites, which point Cognee's
+venv/runner config at a local fake script rather than ever invoking the real venv); the separate,
+pre-existing `memory.honcho` milestone logger (D7-adjacent, minimal, off by default) is unchanged.
 
 ## 4. Deviations and PAPER-GAPs (marked `PAPER-GAP:` in code)
 
