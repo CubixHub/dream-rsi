@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0 — 2026-10-26 (native DiscoveryRSI research-hypothesis loop)
+- **DiscoveryRSI loop** (arXiv:2610.23839, Gen-Verse) as a second loop type of this plugin, sharing its workers, memory layer, hooks, MCP server and harness installers: package `scripts/discovery_rsi/`, CLI `bin/discoveryrsi`, commands `/dream-rsi:discover-{init,run,step,status,report,credit,replay,cancel}`, agents `discoveryrsi-{lead,generation,evolution,critique,progress,compiler,harness-editor}`. Design and the paper-section → module map are in `docs/DISCOVERY-RSI.md`.
+- **Hypotheses** are versioned objects (claim, investigation plan, decision criteria support / weaken / unclear, alternative explanations, evidence) in an append-only research DAG with linked contribution / assessment / compilation records and content hashes.
+- **Blinded critique**: author, harness, model, lineage and round are stripped structurally, and known harness and model identifiers are also scrubbed from free text, with word boundaries (a documented residual: proper nouns equal to a harness name are redacted). Progress judgments are ancestor-aware.
+- **Hypothesis credit** (paper Appendix B): a pairwise comparison model with Gaussian posteriors, bounded hypothesis weights, and contributor credit with caps, duplicate suppression and family budgets ("ancestry or participation alone earns no credit"). Hand-verified against the paper; the 5 PAPER-GAPs are documented. `export-sft` writes the credit-weighted training artifact; no parametric training happens here.
+- **Harness replay**: role-prompt edits from diagnosed runs are accepted only by matched development evaluation (the incumbent stays eligible). Whole-line section patching plus a template-integrity guard reject any candidate that drops a required `$placeholder`. Then **rediscovery** on fresh questions.
+- **Compiler**: selected plans become a documented JSON investigation spec, a generalization of the paper's Harbor tasks.
+- **Mixed worker pool + agy default** for every role (default worker `agy`: lead / critique / progress / compiler `gemini-4-argon-high`, generation / evolution `gemini-3.8-flash-high`), with per-harness credit share in `report`. **All three memory backends** (Honcho `{harness}-discovery-<role>` peers plus the shared pool, LLM Wiki, Cognee recall and end-of-run ingest).
+- **`export-wiki`**: hypotheses become LLM Wiki `thesis` pages in the Hypothesis format. Every scalar is quoted and whitespace-collapsed (injection-safe), slugs are unique (`--force` to overwrite), links point only to existing pages, and the export makes idempotent `index.md` and `log.md` entries. Verified with a real target wiki's lint: 0 errors.
+- Independent review: MERGEABLE AFTER FIXES (2 blockers: frontmatter injection, substring section patching; 3 should-fix). All fixed with regression tests; re-review closed everything, and the last finding (word-boundary scrub) was fixed in `04574e7`.
+- Tests: 390 main (+ 16 jev); `discoveryrsi selftest`. Live smoke with the agy worker (lead → generation → compiler) produced a falsifiable hypothesis and an investigation package.
+
 ## 1.5.0 — 2026-10-26 (continual-learning memory layer: Honcho + LLM Wiki + Cognee; mixed worker pool)
 - **Mixed worker pool**: `agent.worker` (and `--worker`) may now name more than one headless harness —
   `"claude,agy"`, `["claude","agy"]`, or a weighted `{"claude":2,"agy":1}`/`"claude:2,agy:1"` —

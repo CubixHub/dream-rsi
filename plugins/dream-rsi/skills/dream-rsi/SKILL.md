@@ -47,6 +47,34 @@ harness's own subagents for `spawn_discovery` / `spawn_developer` (Kimi: `dream-
 `dream-rsi-policy-developer`; DSH: `subagent`; Codex: `dreamrsi_run_start` with worker `codex`). Install with
 `dreamrsi-install-harness <codex|kimi|kimi-cli|dsh>`. Details: [references/operator-protocol.md](references/operator-protocol.md).
 
+## DiscoveryRSI: the research-hypothesis sibling loop
+Same plugin, a second loop for growing a DAG of versioned research **hypotheses** instead of code
+artifacts (arXiv:2610.23839, "Recursively Learning to Discover Valuable Hypotheses"; full design:
+[../../docs/DISCOVERY-RSI.md](../../docs/DISCOVERY-RSI.md)). Use when the user wants to generate,
+critique, and credit research hypotheses rather than optimize a scored artifact.
+- `.discovery-rsi/` in the project: `task.json` (rounds/fanout/critique_pairs/max_cycles, per-role
+  models -- default worker/model is Antigravity CLI `agy`), `question.md`,
+  `records/{nodes,contributions,assessments,compiled}.jsonl` (linked research records),
+  `harness/v*` (versioned role-prompt sets), `credit/ledger_cycle_*.json`.
+- Drive it with `/dream-rsi:discover-init` then `/dream-rsi:discover-run --cycles N`, or the
+  `discoveryrsi` CLI / its MCP tools (merged into this skill's own MCP server: `discoveryrsi_step`,
+  `discoveryrsi_status`, `discoveryrsi_report`, `discoveryrsi_credit`, `discoveryrsi_export_sft`,
+  `discoveryrsi_export_wiki`). `discoveryrsi step` returns one action (`spawn_roles`: one agent per
+  cell, role in `{lead,generation,evolution,critique,progress,compiler,harness_editor}`, all
+  spawned in one message, background; `done`; `busy`).
+- Roles: Lead chooses directions/parents/operations; Generation/Evolution write hypotheses;
+  **blinded** Critique compares pairs with author/harness/lineage stripped from its prompt;
+  ancestor-aware Progress classifies a revision vs its predecessor; Compiler turns a selected
+  hypothesis into an investigation-package task spec; Harness Editor (only during harness replay)
+  proposes targeted role-prompt edits, accepted only via a matched development-evaluation that
+  keeps the incumbent eligible.
+- Credit optimization (`discoveryrsi credit`) is pure Python (zero agent calls): a TrueSkill-style
+  pairwise rating update, bounded hypothesis weights, contributor shares, scientific-family
+  credit caps. `discoveryrsi export-sft` writes credit-weighted JSONL for anyone who later wants
+  to fine-tune a model on it -- this plugin does not train one itself.
+- Other harnesses: the same CLI/MCP tools work identically; `agy`'s installer derives the seven
+  role agents (`dream-rsi-discoveryrsi-<role>`) the same way it derives `dream-rsi-discovery`.
+
 ## Guardrails (from the paper and the spec)
 - Policies are **prefix-only, deterministic code** with one `beta` knob and a `plan_grid`; they run in a
   sandbox behind an AST gate. Illegal/crashing versions are disqualified, never the run.

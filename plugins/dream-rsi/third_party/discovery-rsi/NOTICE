@@ -1,0 +1,27 @@
+This directory documents third-party material adapted into the `dream-rsi` plugin's
+DiscoveryRSI loop (`scripts/discovery_rsi/`, `prompts/discoveryrsi_*`, `agents/discovery-rsi-*.md`).
+
+Source project: Gen-Verse/DiscoveryRSI
+  https://github.com/Gen-Verse/DiscoveryRSI
+  Commit copied from: 7389e0b58ae50486ab35aa3dcbfa2fa15fea1a91
+  License: Apache License, Version 2.0 (see LICENSE in this directory)
+  Copyright 2026 Gen-Verse
+
+What was adapted (files in this repo carry a header comment pointing back here):
+  - `plugins/discovery-rsi/roles/role_{lead,generation,evolution,critique,compiler}.md`
+    -> adapted into `scripts/discovery_rsi/prompts/role_*.md` (role framing and operating
+       rules rewritten/expanded from the paper's Appendix A.1, original phrasing retained
+       where unchanged).
+  - `plugins/discovery-rsi/rubrics/research-rubric.md`
+    -> merged into `scripts/discovery_rsi/prompts/rubric.md` alongside the paper's
+       Section 5 / Appendix D anchored-criteria rubric.
+
+What was NOT taken from the public repo (implemented independently from the paper,
+arXiv:2610.23839, "DiscoveryRSI: Recursively Learning to Discover Valuable Hypotheses"):
+  - Linked research records / DAG, hypothesis credit optimization (Appendix B),
+    harness replay with matched development-evaluation acceptance (Appendix A.4, Section 3.4),
+    rediscovery (Section 3.5), the Progress judge, the Compiler's investigation-package
+    schema (Section 3.2), and `export-sft` / `export-wiki`.
+
+This project (`dream-rsi`) is licensed as stated in its own LICENSE file; this directory's
+LICENSE applies only to the adapted material listed above.

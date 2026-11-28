@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# discoveryrsi — DiscoveryRSI loop runtime (stdlib Python 3.10+), native to the dream-rsi plugin.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="${HERE}/../scripts${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m discovery_rsi "$@"

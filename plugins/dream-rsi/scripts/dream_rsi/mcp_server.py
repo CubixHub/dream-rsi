@@ -86,9 +86,19 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
 ]
 
+# DiscoveryRSI (docs/DISCOVERY-RSI.md) adds its own tools to this same server; kept as a separable
+# import so this file's diff for that feature is just these three lines plus the merge below.
+try:
+    from discovery_rsi import mcp_tools as _discoveryrsi_mcp
+    TOOLS = TOOLS + _discoveryrsi_mcp.TOOLS
+except ImportError:
+    _discoveryrsi_mcp = None
+
 
 def call_tool(name: str, a: dict) -> str:
     a = dict(a or {})
+    if _discoveryrsi_mcp is not None and name.startswith("discoveryrsi_"):
+        return _discoveryrsi_mcp.call_tool(name, a)
     if name == "dreamrsi_protocol":
         try:
             with open(PROTOCOL_FILE, "r", encoding="utf-8") as f:

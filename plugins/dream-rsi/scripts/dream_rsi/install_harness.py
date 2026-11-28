@@ -316,6 +316,19 @@ class Installer:
             body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
             self.write(os.path.join(adir, name + ".md"),
                        f"---\nname: {name}\ndescription: {desc}\nsubagent: true\n---\n{body.lstrip()}")
+        # DiscoveryRSI (docs/DISCOVERY-RSI.md): derive its seven role agents the same way, from this
+        # plugin's own agents/discoveryrsi-*.md files -- small, additive, same pattern as above.
+        discoveryrsi_agents_dir = os.path.join(PLUGIN_ROOT, "agents")
+        for fname in sorted(os.listdir(discoveryrsi_agents_dir)):
+            if not fname.startswith("discoveryrsi-") or not fname.endswith(".md"):
+                continue
+            role = fname[len("discoveryrsi-"):-len(".md")]
+            name = f"dream-rsi-discoveryrsi-{role}"
+            with open(os.path.join(discoveryrsi_agents_dir, fname), "r", encoding="utf-8") as f:
+                text = f.read()
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
+            self.write(os.path.join(adir, name + ".md"),
+                       f"---\nname: {name}\ndescription: DiscoveryRSI {role} role agent.\nsubagent: true\n---\n{body.lstrip()}")
         hooks = {"dream-rsi": {"Stop": [{"type": "command", "command": f"bash '{AGY_STOP_HOOK}'", "timeout": 60}]}}
         self.write(os.path.join(pdir, "hooks.json"), json.dumps(hooks, indent=2) + "\n")
         self.say("note: start the orchestrator with `agy --agent dream-rsi-orchestrator`; headless workers: "
