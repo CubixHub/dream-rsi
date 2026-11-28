@@ -6,3 +6,7 @@ __pycache__/
 # never commit API keys
 *.env
 typesafe.env
+
+# local tool state
+.claude-flow/
+.claude/settings.local.json
